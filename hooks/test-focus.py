@@ -401,6 +401,67 @@ def main():
         r = f.run(f.ev("Stop", "o5", stop_hook_active=False, last_assistant_message="hello"))
         check(r["out"] == "" and cg(f, "o5") == [], "an unbound session's Stop is allowed")
 
+    # deleting the cache mid-turn loses nothing: the rebuild re-derives owed_from from the transcript (supervisor ruling)
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        f.human("cl", "please do the thing")
+        f.inject("cl", ctx_of(f.bind("cl", g, tokens=20000)))
+        f.asst("cl", tokens=21000, text="a reply with only " + QUOTE1)
+        f.drop("cl")
+        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="a reply with only " + QUOTE1))
+        out = json.loads(r["out"]) if r["out"] else {}
+        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", ""),
+              "cache deleted mid-turn after a reprint: the Stop still blocks once, naming the missing quote", (r["out"][:200], f.cache("cl")))
+        f.drop("cl")
+        r = f.run(f.ev("Stop", "cl", stop_hook_active=True, last_assistant_message="still no"))
+        check(r["out"] == "" and any("owed-after-block-allowed" in l for l in f.log()), "and with stop_hook_active it is allowed and logged ERROR", f.log()[-2:])
+        f.human("cl", "a new question")
+        f.asst("cl", tokens=22000, text="plain answer")
+        f.drop("cl")
+        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="plain answer"))
+        check(r["out"] == "", "a reprint before the owner's last message is not owed after a rebuild", r["out"][:200])
+        f.human("cm", "ask")
+        f.inject("cm", ctx_of(f.bind("cm", g, tokens=20000)))
+        f.asst("cm", tokens=21000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.drop("cm")
+        r = f.run(f.ev("Stop", "cm", stop_hook_active=False, last_assistant_message="done"))
+        check(r["out"] == "" and cg(f, "cm", "owed_from") is None, "a reprint already answered is not owed after a rebuild", f.cache("cm"))
+
+    # REVIEW.md finding 5: a manual /compact's reprint lands before the owner's next prompt; it is still read back.
+    # The line order is copied from a real compacted transcript (types and order only, no content).
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        f.human("mc", "first")
+        f.bind("mc", g, tokens=150000)
+        f.asst("mc", tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="ok"))
+        f.append("mc", {"type": "system", "subtype": "compact_boundary"},
+                 {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "summary"}},
+                 {"type": "user", "isMeta": True, "message": {"role": "user", "content": "<local-command-caveat>c</local-command-caveat>"}},
+                 {"type": "user", "message": {"role": "user", "content": "<command-name>/compact</command-name>"}},
+                 {"type": "user", "message": {"role": "user", "content": "<local-command-stdout>s</local-command-stdout>"}})
+        r = f.run(f.ev("SessionStart", "mc", source="compact"))
+        f.append("mc", {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [ctx_of(r)], "hookName": "SessionStart:compact", "hookEvent": "SessionStart"}},
+                 {"type": "queue-operation"}, {"type": "queue-operation"})
+        f.human("mc", "next question after the compaction")
+        f.asst("mc", tokens=20000, text="an answer without the goal")
+        r = f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="an answer without the goal"))
+        out = json.loads(r["out"]) if r["out"] else {}
+        check(out.get("decision") == "block", "a manual /compact's reprint, injected before the owner's next prompt, is read back at that turn's Stop", r["out"][:200])
+
+    # REVIEW.md finding 6: the read-back asks for the quotes as reprinted, not as the goal file reads at Stop time
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one")
+        f.human("ed", "go")
+        f.inject("ed", ctx_of(f.bind("ed", g, tokens=20000)))
+        f.goal("one", quotes=two)                        # the goal gains a quote after the reprint
+        f.asst("ed", tokens=21000, text="The goal: " + QUOTE1)
+        r = f.run(f.ev("Stop", "ed", stop_hook_active=False, last_assistant_message="The goal: " + QUOTE1))
+        check(r["out"] == "", "a quote added to the goal file after the reprint is not demanded at Stop", r["out"][:200])
+
     # ---------------------------------------------------------------- checker
     with fx() as d:
         f = Fx(d)
@@ -508,6 +569,51 @@ def main():
         check(r["rc"] == 0 and any("level=ERROR" in l and "fault" in l for l in f.log()), "malformed hook input: the session continues and the fault is logged", (r, f.log()))
         r = f.run(f.ev("Notification", "zz"))
         check(r["rc"] == 0 and any("unhandled-event" in l for l in f.log()), "an unhandled event is logged, not silently dropped")
+
+    # REVIEW.md finding 7: the 10,000-character limit bounds the whole injection, not one goal
+    with fx() as d:
+        f = Fx(d)
+        big = "a line of our own reading, long enough to count. " * 110
+        ga, gb = f.goal("a", ours=big), f.goal("b", ours=big)
+        ra = f.run(None, args=("check", ga), stdin="", via_claude=False)
+        r = f.run(None, args=("bind", ga, gb), stdin="", via_claude=False)
+        check(ra["rc"] == 0 and r["rc"] == 1 and "10,000" in r["err"] and "bound: " not in r["out"],
+              "two goals that each pass check but reprint over 10,000 together: bind refuses", (ra["rc"], r))
+        f.bind("lim", ga, tokens=10000)
+        with open(ga, "a") as fh:
+            fh.write(big * 2)
+        f.asst("lim", tokens=100000)
+        f.post("lim")
+        check(any("reprint-over-limit" in l and "level=ERROR" in l for l in f.log()), "a reprint that has grown over the limit is logged ERROR at emit", f.log()[-2:])
+
+    # REVIEW.md finding 8: every decision logs its route
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one")
+        f.human("lg", "q")
+        f.bind("lg", g)                                   # an assistant line without usage: the context is unknown
+        f.post("lg")
+        check(any("no-context-tokens" in l for l in f.log()), "a bound tool call with no context size in the transcript is logged", f.log()[-2:])
+        f.run(f.ev("Stop", "lg", stop_hook_active=False, last_assistant_message="x"))
+        f.run(f.ev("Stop", "lg", stop_hook_active=False, last_assistant_message="x"))
+        check(any("event=stop" in l and "allow" in l for l in f.log()), "a bound session's Stop that allows is logged with its rule", f.log()[-2:])
+        f.asst("lg", tokens=10000)
+        f.post("lg")
+        os.remove(g)
+        f.asst("lg", tokens=100000)
+        f.post("lg")
+        check(any("event=reprint" in l and "goal-unreadable" in l for l in f.log()), "a reprint of a goal deleted after the bind is logged ERROR where it happens", f.log()[-2:])
+        g2 = f.goal("two")
+        r = f.post("lg", bash="focus.py bind {} {}".format(g2, f.repo / "gone" / "GOAL.md"),
+                   tool_response={"stdout": "focus: bind 2\nbound: {}\nbound: {}\n".format(g2, f.repo / "gone" / "GOAL.md")})
+        check(cg(f, "lg") == [g2] and any("reported-goal-file-missing" in l for l in f.log()), "a reported goal that no longer exists is dropped and logged", (f.cache("lg"), f.log()[-1:]))
+
+    # REVIEW.md finding 9: P14, an argument the CLI does not take is refused before anything runs
+    with fx() as d:
+        f = Fx(d)
+        for args in (("show", "a", "b"), ("owner", "--x"), ("check", "-q"), ("bind", "-x"), ("show", "--all")):
+            r = f.run(None, args=args, stdin="", via_claude=False)
+            check(r["rc"] == 64 and "usage" in r["err"], "`{}` is refused with help and exit 64".format(" ".join(args)), r)
 
     # ---------------------------------------------------------------- speed
     with fx() as d:

@@ -21,9 +21,9 @@ TRUTH AND CACHE. The binding of a session is what the CLI reported binding in th
 `focus.py bind|unbind` Bash call in its transcript: the `bound: <absolute path>` lines under a `focus: bind <N>` line, or
 the `focus: unbound` line. The command text is never re-parsed, so a `cd`, a relative path or a refusal is resolved by the
 CLI alone. The cache ${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session> {pid, tau, goals, c_last, owed_from} is derived
-from that and can be deleted at any time. owed_from (the transcript offset of the oldest reprint no Stop has judged) is the
-one thing a lost cache forgets: that turn's read-back is skipped, never the binding. A session whose process is gone (pid
-missing or its starttime differs) is pruned.
+from that and can be deleted at any time: a rebuild re-derives the binding and owed_from (the transcript offset of the
+reprint no Stop has judged yet: the newest one after the owner's last message whose quotes the reply does not carry) in one
+pass over the transcript. A session whose process is gone (pid missing or its starttime differs) is pruned.
 
 CLI.  focus.py bind GOAL.md...  | unbind | show [session] | owner SESSION | check GOAL.md | prune | --help
 Exit: 0 ok, 1 refused, 64 bad invocation (an unrecognised argument runs nothing).
@@ -309,33 +309,67 @@ def result_text(block):
     return "\n".join(b.get("text") or "" for b in (c or []) if isinstance(b, dict) and b.get("type") == "text")
 
 
+def injection_text(o):
+    """the text of a focus reprint injected as an attachment line, or None"""
+    if o.get("type") != "attachment":
+        return None
+    c = (o.get("attachment") or {}).get("content")
+    t = "\n".join(str(x) for x in c) if isinstance(c, list) else str(c or "")
+    return t if MARK in t else None
+
+
 def recover(path):
-    """goal paths of the newest successful bind/unbind the CLI reported in the transcript (the whole file, once)"""
+    """(goals, owed_from) re-derived from the transcript in one pass over the whole file (paid only when the cache is
+    missing). goals: what the CLI reported in the newest successful bind/unbind. owed_from: the byte offset of the newest
+    focus reprint when it comes after the last message the owner typed (so it belongs to this turn) and the assistant
+    text after it does not yet carry every quote it injected; else None."""
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
     except OSError:
-        return []
+        return [], None
     if b"focus.py" not in raw:
-        return []
+        return [], None
+    markb, headb, unb = MARK.encode(), BIND_HEAD.encode(), UNBOUND_LINE.encode()
     calls, goals = set(), []
+    inj_off, inj_text, after, last_user = None, None, [], -1
+    pos = 0
     for line in raw.split(b"\n"):
-        if b"focus.py" in line and b'"tool_use"' in line:
-            o = parse(line)
-            if o and o.get("type") == "assistant" and not o.get("isSidechain"):
-                for b in blocks(o.get("message")):
-                    if b.get("type") == "tool_use" and b.get("name") == "Bash" and "focus.py" in ((b.get("input") or {}).get("command") or ""):
-                        calls.add(b.get("id"))
-        elif calls and b"tool_result" in line and (BIND_HEAD.encode() in line or UNBOUND_LINE.encode() in line):
-            o = parse(line)
-            if not o or o.get("type") != "user":
-                continue
+        start = pos
+        pos += len(line) + 1
+        bindcall = b"focus.py" in line and b'"tool_use"' in line
+        result = bool(calls) and b"tool_result" in line and (headb in line or unb in line)
+        human = b'"type":"user"' in line and b'"tool_result"' not in line
+        text = inj_off is not None and b'"type":"assistant"' in line and b'"text"' in line
+        if not (markb in line or bindcall or result or human or text):
+            continue
+        o = parse(line)
+        if not o:
+            continue
+        t = injection_text(o) if markb in line else None
+        if t is not None:
+            inj_off, inj_text, after = start, t, []
+            continue
+        if o.get("type") == "assistant" and not o.get("isSidechain"):
+            if inj_off is not None:
+                after.append(all_text(o))
+            for b in blocks(o.get("message")):
+                if b.get("type") == "tool_use" and b.get("name") == "Bash" and "focus.py" in ((b.get("input") or {}).get("command") or ""):
+                    calls.add(b.get("id"))
+        elif o.get("type") == "user":
+            if human and owner_text(o) is not None:
+                last_user = start
             for b in blocks(o.get("message")):
                 if b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not b.get("is_error"):
                     ob = output_binding(result_text(b))
                     if ob:
                         goals = ob[1]
-    return goals
+    owed = None
+    if inj_off is not None and inj_off > last_user:
+        nt = norm("\n".join(after))
+        if any(f not in nt for _, frags in injected_goals(inj_text) for f in frags):
+            owed = inj_off
+    return goals, owed
 
 
 # ---------------------------------------------------------------- GOAL.md
@@ -415,7 +449,7 @@ def fragments(q):
     return [norm(f) for f in q.split("...") if norm(f)]
 
 
-def reprint_text(goals, reason):
+def reprint_text(goals, reason, sid=None):
     parts = ["{} ({}). The owner's rule: the goal is reprinted in your reply. In your next reply, before any decision, put each "
              "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim (every quote word for word), then end it with its "
              "link line. A Stop hook reads your reply back and sends it back once if a quote is missing.".format(MARK, reason)]
@@ -424,6 +458,7 @@ def reprint_text(goals, reason):
             with open(g, encoding="utf-8") as fh:
                 body = reprint_body(fh.read())
         except OSError as e:
+            log("ERROR", sid, "reprint", "goal-unreadable", goal=g, err=e, reason=reason)
             parts.append("{}{}\n(unreadable: {})".format(PATH_KEY, g, e))
             continue
         parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END\nLink line: [{}]({})".format(PATH_KEY, g, len(body.encode()), body, g, g))
@@ -596,10 +631,11 @@ def ensure_cache(sid, tp):
         if c is not None:
             return c
         pid, tau = session_process()
-        goals = [g for g in recover(tp) if os.path.isfile(g)] if tp else []
-        c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
+        goals, owed = recover(tp) if tp else ([], None)
+        goals = [g for g in goals if os.path.isfile(g)]
+        c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None, "owed_from": owed}
         save_cache(sid, c)
-        log("INFO", sid, "recover", "cache-rebuilt-from-transcript", goals=goals, pid=pid, tau=tau, transcript=tp)
+        log("INFO", sid, "recover", "cache-rebuilt-from-transcript", goals=goals, owed_from=owed, pid=pid, tau=tau, transcript=tp)
     return c
 
 
@@ -617,7 +653,10 @@ def mark_owed(c, tp):
         c["owed_from"] = transcript_size(tp)
 
 
-def emit(event, text):
+def emit(event, text, sid):
+    if len(text) > MAX_INJECT:
+        log("ERROR", sid, event, "reprint-over-limit", chars=len(text), limit=MAX_INJECT,
+            route="emitted anyway; the platform moves it to a file and shows a 2,000-character preview")
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
@@ -650,17 +689,18 @@ def cmd_post_tool_use(d):
                 if not live(c.get("pid"), c.get("tau")):
                     c["pid"], c["tau"] = session_process()
                 c["goals"], c["c_last"] = goals, ctx
-                out = reprint_text(goals, "bound this session")
+                out = reprint_text(goals, "bound this session", sid)
                 log("INFO", sid, "bind", "reprint", goals=goals, context=ctx)
         elif c["goals"]:
             last = c.get("c_last")
             if ctx is None:
+                log("INFO", sid, "cadence", "no-context-tokens-in-transcript", transcript=tp, c_last=last)
                 return
             if last is None:
                 c["c_last"] = ctx
                 log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
             elif ctx - last >= DELTA:
-                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000))
+                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000), sid)
                 log("INFO", sid, "reprint", "cadence", context=ctx, c_last=last, delta=DELTA, goals=c["goals"])
                 c["c_last"] = ctx
             elif ctx < last:
@@ -674,7 +714,7 @@ def cmd_post_tool_use(d):
             mark_owed(c, tp)
         save_cache(sid, c)
     if out:
-        emit("PostToolUse", out)
+        emit("PostToolUse", out, sid)
 
 
 def cmd_session_start(d):
@@ -687,18 +727,19 @@ def cmd_session_start(d):
     with Lock(sid):
         c = load_cache(sid)
         if c is None:
-            goals = [g for g in recover(tp) if os.path.isfile(g)] if tp and os.path.isfile(tp) else []
-            c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
-            log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, pid=pid, tau=tau)
+            goals, owed = recover(tp) if tp and os.path.isfile(tp) else ([], None)
+            goals = [g for g in goals if os.path.isfile(g)]
+            c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None, "owed_from": owed}
+            log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, owed_from=owed, pid=pid, tau=tau)
         c["pid"], c["tau"] = pid, tau
         if src == "compact" and c["goals"]:
-            out = reprint_text(c["goals"], "after a compaction")
+            out = reprint_text(c["goals"], "after a compaction", sid)
             c["c_last"] = None
             mark_owed(c, tp)
             log("INFO", sid, "session-start", "reprint-after-compaction", goals=c["goals"], owed_from=c["owed_from"])
         save_cache(sid, c)
     if out:
-        emit("SessionStart", out)
+        emit("SessionStart", out, sid)
 
 
 def cmd_session_end(d):
@@ -741,11 +782,9 @@ def owed_since(tp, off, last_msg):
         o = parse(line)
         if not o:
             continue
-        if o.get("type") == "attachment":
-            c = (o.get("attachment") or {}).get("content")
-            t = "\n".join(str(x) for x in c) if isinstance(c, list) else str(c or "")
-            if MARK in t:
-                injs.append((len(texts), injected_goals(t)))
+        t = injection_text(o)
+        if t is not None:
+            injs.append((len(texts), injected_goals(t)))
         elif o.get("type") == "assistant" and not o.get("isSidechain"):
             texts.append(all_text(o))
     owed = []
@@ -864,6 +903,9 @@ def main():
         sys.stdout.write(HELP)
         return 0
     cmd, rest = a[0], a[1:]
+    if any(x.startswith("-") for x in rest):
+        sys.stderr.write("focus: unrecognised option in {!r}\n{}".format(a, HELP))
+        return 64
     if cmd == "bind" and rest:
         paths = [os.path.abspath(os.path.expanduser(p)) for p in rest]
         for p in paths:
@@ -871,6 +913,12 @@ def main():
                 sys.stderr.write("focus: refused, {} is not an existing GOAL.md\n".format(p))
                 log("ERROR", "-", "cli-bind", "not-a-goal-file", path=p)
                 return 1
+        n = len(reprint_text(paths, "bound this session"))
+        if n > MAX_INJECT:
+            sys.stderr.write("focus: refused, the reprint of these {} goal files is {} characters; the platform moves an additionalContext "
+                             "over 10,000 to a file (limit {}). Bind fewer, or shorten them.\n".format(len(paths), n, MAX_INJECT))
+            log("ERROR", "-", "cli-bind", "reprint-over-limit", goals=paths, chars=n, limit=MAX_INJECT)
+            return 1
         sys.stdout.write("{}{}\n".format(BIND_HEAD, len(paths)))
         for p in paths:
             sys.stdout.write("{}{}\n".format(BOUND, p))
@@ -878,7 +926,7 @@ def main():
     if cmd == "unbind" and not rest:
         sys.stdout.write(UNBOUND_LINE + "\n")
         return 0
-    if cmd == "show":
+    if cmd == "show" and len(rest) <= 1:
         return cli_show(rest)
     if cmd == "owner" and len(rest) == 1:
         return cli_owner(rest[0])
