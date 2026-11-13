@@ -44,6 +44,7 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
    `bound: <absolute path>` line per goal. The hook reads those lines from the call's output and reprints at once, so the binding is what the
    CLI resolved (a `cd`, a relative path and a refusal included). `focus.py unbind` prints `focus: unbound` and ends it. Binding is
    explicit: reading a GOAL.md binds nothing.
+   It also refuses, binding nothing, when the goals named together reprint over 9,800 characters; `check` bounds one goal alone.
 
 ## What happens after the bind
 
