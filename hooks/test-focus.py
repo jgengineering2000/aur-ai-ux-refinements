@@ -504,6 +504,44 @@ def main():
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
         check(r["rc"] == 1 and "10,000" in r["err"], "a reprint over the platform's additionalContext limit is refused", r)
 
+    # ---------------------------------------------------------------- queued owner messages (typed during a running turn)
+    with fx() as d:
+        f = Fx(d)
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True)
+        sid = "5a4b3c2d-aaaa-bbbb-cccc-ddddeeeeffff"
+        T = tdir / (sid + ".jsonl")
+
+        def queued(prompt, mode, origin, human=None):
+            a = {"type": "queued_command", "prompt": prompt, "source_uuid": "u", "delivery_id": "d", "commandMode": mode, "origin": origin, "timestamp": "2026-11-12T01:02:03.000Z"}
+            if human is not None:
+                a["humanTurn"] = human
+            return {"type": "attachment", "attachment": a, "timestamp": "2026-11-12T01:02:03.000Z"}
+        L = [
+            {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "typed first"}},
+            queued([{"type": "text", "text": "mid turn ruling <pasted_content>MIDPASTE</pasted_content> end"}], "prompt", {"kind": "human"}, True),
+            queued("TASKNOTE finished", "task-notification", {"kind": "task-notification", "producer": "session-task"}),
+            queued([{"type": "text", "text": "[Subagent hand-back] PEERQUEUED"}], "prompt", {"kind": "peer", "name": "w", "body": "hand-back"}),
+            queued([{"type": "text", "text": "<task-notification>TAGGED</task-notification>"}], "prompt", {"kind": "human"}, True),
+            queued([{"type": "text", "text": "<pasted_content>ONLYQPASTE</pasted_content>"}], "prompt", {"kind": "human"}, True),
+            {"type": "attachment", "attachment": {"type": "hook_success", "content": "HOOKATT"}},
+        ]
+        T.write_text("".join(json.dumps(o) + "\n" for o in L))
+        r = f.run(None, args=("owner", "5a4b3c2d"), stdin="", via_claude=False)
+        out = r["out"]
+        check("--- line 2 " in out and "mid turn ruling" in out and " end" in out, "a queued owner message is listed under its line number", out)
+        bad = [w for w in ("MIDPASTE", "TASKNOTE", "PEERQUEUED", "TAGGED", "ONLYQPASTE", "HOOKATT") if w in out]
+        check(not bad, "queued task notifications, hand-backs, tagged text, pasted blocks and hook attachments stay excluded", bad)
+        g = f.goal("q", quotes=(("mid turn ruling", "transcript 5a4b3c2d line 2"),))
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 0 and "ok: 1" in r["out"], "check accepts a quote cited at a queued owner message", r)
+        g = f.goal("q2", quotes=(("TASKNOTE finished", "transcript 5a4b3c2d line 3"),))
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "check refuses a quote cited at a queued task notification", r)
+        g = f.goal("q3", quotes=(("PEERQUEUED", "transcript 5a4b3c2d line 4"),))
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "check refuses a quote cited at a queued hand-back", r)
+
     # ---------------------------------------------------------------- extraction
     with fx() as d:
         f = Fx(d)

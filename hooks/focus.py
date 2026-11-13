@@ -251,8 +251,25 @@ SYSTEM_TAGS = ("<system-reminder>", "<command-name>", "<command-message>", "<loc
                "<user-prompt-submit-hook>", "[Request interrupted")
 
 
+def queued_blocks(o):
+    """text blocks of a message the owner typed while a turn was running (the harness stores it as a queued_command
+    attachment, not a user line); [] for anything else: task notifications, peer hand-backs, other attachments"""
+    a = o.get("attachment")
+    if o.get("type") != "attachment" or not isinstance(a, dict) or a.get("type") != "queued_command":
+        return []
+    org = a.get("origin")
+    if a.get("commandMode") != "prompt" or not isinstance(org, dict) or org.get("kind") != "human":
+        return []
+    p = a.get("prompt")
+    if isinstance(p, str):
+        p = [{"type": "text", "text": p}]
+    return [b for b in (p or []) if isinstance(b, dict)]
+
+
 def owner_text(o):
-    """the text the owner typed in a user line, or None when the line is not the owner's"""
+    """the text the owner typed in a user line or a queued message, or None when the line is not the owner's"""
+    if o.get("type") == "attachment":
+        return typed_text(queued_blocks(o))
     if o.get("type") != "user" or o.get("isMeta") or o.get("isCompactSummary") or is_tool_result(o):
         return None
     org = o.get("origin")
@@ -260,8 +277,12 @@ def owner_text(o):
         return None
     if o.get("turnOrigin") not in (None, "human"):
         return None
+    return typed_text(blocks(o.get("message")))
+
+
+def typed_text(bs):
     out = []
-    for b in blocks(o.get("message")):
+    for b in bs:
         if b.get("type") != "text":
             continue
         t = PASTED.sub("", b.get("text") or "").strip()
@@ -499,7 +520,7 @@ def source_text(src, root):
                     break
                 if n >= a:
                     o = parse(line)
-                    out.append(all_text(o) if o and o.get("type") == "user" else "")
+                    out.append(all_text(o) if o and o.get("type") == "user" else (owner_text(o) or "") if o and o.get("type") == "attachment" else "")
         return ("\n".join(out), None) if out else (None, "transcript {} has no line {}".format(m.group("s"), a))
     m = SRC_PATH.match(src)
     if m:
