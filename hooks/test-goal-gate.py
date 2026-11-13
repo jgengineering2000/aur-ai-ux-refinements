@@ -154,6 +154,22 @@ def main():
         (fx.repo / "briefs" / "WORK.md").write_text("work\nLab: /x/labs/mylab on branch mylab\n")
     case("a commit on the brief's named Lab branch, newer than the verdict: stale",
          2, "stale-vs-commit", lab_commit)
+    def audit_commit(fx, when="2026-01-01T12:00:00+0000", rel="briefs/GOAL-audit/verdict-20260101T110000Z.md"):
+        fx.commit_file(rel, when, text="verdict: on task\nevidence\n" if "verdict-" in rel else "reason\n")
+    case("the verdict committed alone after its stamp: fresh, and the log names the ignored commit",
+         0, "ok", lambda fx: (ok_verdict(fx), audit_commit(fx)), log_has=("audit_only_ignored=",))
+
+    def verdict_with_brief(fx):
+        ok_verdict(fx)
+        (fx.repo / "briefs" / "NEW.md").write_text("n\n")
+        sh(fx.repo, "git", "add", "briefs/NEW.md", "briefs/GOAL-audit/verdict-20260101T110000Z.md")
+        sh(fx.repo, "git", "commit", "-q", "-m", "both", env={"GIT_AUTHOR_DATE": "2026-01-01T12:00:00+0000", "GIT_COMMITTER_DATE": "2026-01-01T12:00:00+0000"})
+    case("the verdict committed together with a brief: stale",
+         2, "stale-vs-commit", verdict_with_brief)
+    case("a later commit touching only GOAL-audit re-plan files: fresh",
+         0, "ok", lambda fx: (ok_verdict(fx), audit_commit(fx), audit_commit(fx, "2026-01-01T13:00:00+0000", "briefs/GOAL-audit/replan-20260101T125000Z.md")))
+    case("an audit-only commit, then a brief commit after it: stale",
+         2, "stale-vs-commit", lambda fx: (ok_verdict(fx), audit_commit(fx), fx.commit_file("briefs/NEW.md", "2026-01-01T13:00:00+0000")))
     case("verdict older than the last compaction: deny", 2, "stale-vs-compaction", lambda fx: fx.verdict("20260101T102000Z"))
     case("on task, fresh: allow with the route in the log", 0, "ok", ok_verdict, log_has=("brief=", "goal=", "verdict=", "commit=", "compaction="))
     case("no transcript marker: compaction comparison skipped and said so", 0, "ok", lambda fx: (ok_verdict(fx), fx.transcript.write_text("{}\n")), log_has=("compaction=\"none\"",))

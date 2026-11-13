@@ -34,7 +34,10 @@ WHAT IT DECIDES (per goal brief, in this order; the first to apply decides).
                        brief's Lab: branch (the `branch X` of its Lab: line, when it
                        names one) and the newest commit on HEAD that touches the
                        GOAL.md's own directory (git log -- <dir>); a commit elsewhere
-                       in the repository does not stale it: deny
+                       in the repository does not stale it, and neither does one whose
+                       changed paths all lie under that directory's GOAL-audit/ (the
+                       supervisor's commit of the verdict; ids logged as
+                       audit_only_ignored): deny
   stale-vs-compaction  newest verdict older than the last compact_boundary in the
                        session transcript (skipped, and logged `compaction=none`,
                        when the transcript has no marker): deny
@@ -192,15 +195,41 @@ def branch_of(brief_text):
     return m.group(1).rstrip(".,;") if m else None
 
 
+def newest_real(top, audit_rel, rev, *pathspec):
+    """(epoch of the newest commit on `rev` (limited to `pathspec`) that is not audit-only, [short ids of the audit-only
+    commits skipped before it]). A commit is audit-only when it has changed paths and every one lies under audit_rel/ (the
+    goal directory's GOAL-audit/): the supervisor commits the verdict and that commit must not stale it. A merge (no
+    listed paths) or any other path makes a commit real."""
+    out = git(top, "-c", "core.quotepath=false", "log", "--format=@%ct %h", "--name-only", rev, *(("--",) + pathspec if pathspec else ()))
+    commits, cur = [], None
+    for line in out.splitlines():
+        if line.startswith("@"):
+            cur = [float(line[1:].split()[0]), line.split()[1], []]
+            commits.append(cur)
+        elif line and cur is not None:
+            cur[2].append(line)
+    skipped = []
+    for ct, h, paths in commits:
+        if paths and all(x.startswith(audit_rel + "/") for x in paths):
+            skipped.append(h)
+            continue
+        return ct, skipped
+    return 0.0, skipped
+
+
 def newest_commit(brief_text, goal, top):
-    """epoch the verdict must not predate: the newest commit on the brief's named Lab branch (when it names one) and the
-    newest commit on HEAD that touches the goal file's own directory; a commit elsewhere does not stale a verdict"""
-    best = 0.0
+    """(epoch the verdict must not predate, [audit-only commits ignored]): the newest commit on the brief's named Lab
+    branch (when it names one) and the newest commit on HEAD that touches the goal file's own directory, in each case
+    not counting a commit that touches only the goal directory's GOAL-audit/; a commit elsewhere does not stale a verdict"""
+    gdir = os.path.dirname(goal)
+    audit_rel = os.path.relpath(os.path.join(os.path.realpath(gdir), "GOAL-audit"), os.path.realpath(top))
+    best, skipped = 0.0, []
     lab = branch_of(brief_text)
     if lab:
-        best = float(git(top, "log", "-1", "--format=%ct", lab))
-    here = git(top, "log", "-1", "--format=%ct", "HEAD", "--", os.path.dirname(goal))
-    return max(best, float(here)) if here else best
+        best, sk = newest_real(top, audit_rel, lab)
+        skipped += sk
+    here, sk = newest_real(top, audit_rel, "HEAD", gdir)
+    return max(best, here), skipped + sk
 
 
 def judge(brief, cwd, transcript):
@@ -239,10 +268,12 @@ def judge(brief, cwd, transcript):
     elif first != "verdict: on task":
         return False, "checker-fault", "{} has no `verdict: on task|off task` first line".format(verdict[1]), f
     try:
-        commit = newest_commit(open(brief, encoding="utf-8").read(), goal, top)
+        commit, ignored = newest_commit(open(brief, encoding="utf-8").read(), goal, top)
     except Exception as e:
         return False, "checker-fault", "newest commit unknown: {}".format(e), f
     f["commit"] = int(commit)
+    if ignored:
+        f["audit_only_ignored"] = " ".join(ignored)
     if stamp_epoch(verdict[0]) < commit:
         return False, "stale-vs-commit", "verdict {} is older than the newest commit on the lab branch or in the goal directory (epoch {}); run the auditor".format(verdict[0], int(commit)), f
     comp = last_compaction(transcript)
