@@ -195,26 +195,34 @@ def branch_of(brief_text):
     return m.group(1).rstrip(".,;") if m else None
 
 
+BATCH = 20
+
+
 def newest_real(top, audit_rel, rev, *pathspec):
     """(epoch of the newest commit on `rev` (limited to `pathspec`) that is not audit-only, [short ids of the audit-only
     commits skipped before it]). A commit is audit-only when it has changed paths and every one lies under audit_rel/ (the
     goal directory's GOAL-audit/): the supervisor commits the verdict and that commit must not stale it. A merge (no
     listed paths) or any other path makes a commit real."""
-    out = git(top, "-c", "core.quotepath=false", "log", "--format=@%ct %h", "--name-only", rev, *(("--",) + pathspec if pathspec else ()))
-    commits, cur = [], None
-    for line in out.splitlines():
-        if line.startswith("@"):
-            cur = [float(line[1:].split()[0]), line.split()[1], []]
-            commits.append(cur)
-        elif line and cur is not None:
-            cur[2].append(line)
-    skipped = []
-    for ct, h, paths in commits:
-        if paths and all(x.startswith(audit_rel + "/") for x in paths):
-            skipped.append(h)
-            continue
-        return ct, skipped
-    return 0.0, skipped
+    skipped, skip = [], 0
+    while True:
+        # bounded batches: the cost is the audit-only commits at the top, not the whole history
+        out = git(top, "-c", "core.quotepath=false", "log", "--format=@%ct %h", "--name-only", "-n", str(BATCH), "--skip", str(skip),
+                  rev, *(("--",) + pathspec if pathspec else ()))
+        commits, cur = [], None
+        for line in out.splitlines():
+            if line.startswith("@"):
+                cur = [float(line[1:].split()[0]), line.split()[1], []]
+                commits.append(cur)
+            elif line and cur is not None:
+                cur[2].append(line)
+        for ct, h, paths in commits:
+            if paths and all(x.startswith(audit_rel + "/") for x in paths):
+                skipped.append(h)
+                continue
+            return ct, skipped
+        if len(commits) < BATCH:
+            return 0.0, skipped
+        skip += BATCH
 
 
 def newest_commit(brief_text, goal, top):

@@ -168,6 +168,19 @@ def main():
          2, "stale-vs-commit", verdict_with_brief)
     case("a later commit touching only GOAL-audit re-plan files: fresh",
          0, "ok", lambda fx: (ok_verdict(fx), audit_commit(fx), audit_commit(fx, "2026-01-01T13:00:00+0000", "briefs/GOAL-audit/replan-20260101T125000Z.md")))
+    def many_audit(fx):
+        ok_verdict(fx)
+        fx.commit_file("briefs/NEW.md", "2026-01-01T12:00:00+0000")
+        for i in range(45):
+            fx.commit_file("briefs/GOAL-audit/replan-20260101T1300%02dZ.md" % i, "2026-01-01T13:%02d:00+0000" % i, text="r%d\n" % i)
+    case("a real commit under 45 audit-only commits (more than one batch): still found, stale",
+         2, "stale-vs-commit", many_audit)
+    def only_audit_history(fx):
+        ok_verdict(fx)
+        for i in range(25):
+            fx.commit_file("briefs/GOAL-audit/replan-20260101T1300%02dZ.md" % i, "2026-01-01T13:%02d:00+0000" % i, text="r%d\n" % i)
+    case("25 audit-only commits over the history's start: fresh (the goal-directory log ends at a batch edge)",
+         0, "ok", only_audit_history)
     case("an audit-only commit, then a brief commit after it: stale",
          2, "stale-vs-commit", lambda fx: (ok_verdict(fx), audit_commit(fx), fx.commit_file("briefs/NEW.md", "2026-01-01T13:00:00+0000")))
     case("verdict older than the last compaction: deny", 2, "stale-vs-compaction", lambda fx: fx.verdict("20260101T102000Z"))
