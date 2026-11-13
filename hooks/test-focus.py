@@ -99,8 +99,25 @@ class Fx:
         self.append(sid, {"type": "assistant", "isSidechain": False, "cwd": cwd or str(self.repo), "message": msg})
         return "tu{}".format(self.n)
 
-    def result(self, sid, tuid, err=False):
-        self.append(sid, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tuid, "is_error": err, "content": "x"}]}})
+    def result(self, sid, tuid, err=False, out="x"):
+        self.append(sid, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tuid, "is_error": err, "content": out}]}})
+
+    def cli(self, cmd, cwd=None):
+        """run a shell command with the CLI under test as `focus.py` (the way a session's Bash call runs it): its stdout"""
+        e = self.env()
+        e["PATH"] = str(self.bin) + os.pathsep + e.get("PATH", "")
+        link = self.bin / "focus.py"
+        if not link.exists():
+            os.symlink(FOCUS, link)
+        return subprocess.run(cmd, shell=True, cwd=str(cwd or self.repo), env=e, capture_output=True, text=True, timeout=60).stdout
+
+    def call(self, sid, cmd, tokens=None, cwd=None):
+        """one Bash call as the harness records it: the assistant's tool_use, the CLI's real run, PostToolUse, the result"""
+        tu = self.asst(sid, tokens=tokens, bash=cmd, cwd=cwd)
+        out = self.cli(cmd, cwd)
+        r = self.post(sid, bash=cmd, tool_response={"stdout": out, "stderr": "", "interrupted": False})
+        self.result(sid, tu, out=out)
+        return r
 
     def human(self, sid, text):
         self.append(sid, {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": text}})
@@ -125,11 +142,7 @@ class Fx:
         return self.run(p)
 
     def bind(self, sid, *goals, tokens=None):
-        cmd = "python3 {}/focus.py bind {}".format(self.root, " ".join(goals))
-        tu = self.asst(sid, tokens=tokens, bash=cmd)
-        r = self.post(sid, bash=cmd)
-        self.result(sid, tu)
-        return r
+        return self.call(sid, "focus.py bind {}".format(" ".join(goals)), tokens=tokens)
 
     def drop(self, sid):
         try:
@@ -236,26 +249,35 @@ def main():
                 f.run(f.ev("SessionStart", "sa", source="resume"))
             ok = ok and cg(f, "sa") == [g1]
         check(ok, "after cache deletions at random points, every next event re-derives the binding from the transcript")
-        # newest bind/unbind wins, a failed bind does not count, a relative path resolves against the call's cwd
+        # the binding is what the CLI reported: newest bind/unbind wins, a failed bind does not count, and a `cd`, a
+        # relative path or a refusal is resolved by the CLI alone (REVIEW.md finding 1)
         f.bind("sb", g1, tokens=5000)
-        cmd = "python3 {}/focus.py bind {}".format(f.root, g2)
+        cmd = "focus.py bind {}".format(g2)
         tu = f.asst("sb", bash=cmd)
-        f.result("sb", tu, err=True)
+        f.result("sb", tu, err=True, out=f.cli(cmd))
         f.drop("sb")
         f.run(f.ev("SessionStart", "sb", source="resume"))
         check(cg(f, "sb") == [g1], "a bind that failed (is_error) is not the binding", f.cache("sb"))
-        tu = f.asst("sb", bash="cd x && python3 {}/focus.py bind two/GOAL.md".format(f.root))
-        f.result("sb", tu)
+        gx = f.goal("x/two")
+        f.goal("two")
+        f.call("sb", "cd x && focus.py bind two/GOAL.md")
+        check(cg(f, "sb") == [gx], "after `cd x &&` the hook binds the file the CLI bound (x/two), not the session cwd's", f.cache("sb"))
         f.drop("sb")
         f.run(f.ev("SessionStart", "sb", source="resume"))
-        check(cg(f, "sb") == [g2], "a relative bind path resolves against the cwd of its own call", f.cache("sb"))
-        tu = f.asst("sb", bash="python3 {}/focus.py unbind".format(f.root))
-        f.result("sb", tu)
+        check(cg(f, "sb") == [gx], "recovery from the transcript binds the same file the CLI bound", f.cache("sb"))
+        notes = f.repo / "NOTES.md"
+        notes.write_text("not a goal\n")
+        r = f.call("sb", "focus.py bind {}; echo done".format(notes))
+        check(ctx_of(r) == "" and cg(f, "sb") == [gx], "a bind the CLI refused (not a GOAL.md) binds and reprints nothing", (ctx_of(r)[:80], f.cache("sb")))
+        r = f.call("sb", "focus.py bind {} {}; echo done".format(g1, f.repo / "missing" / "GOAL.md"))
+        check(ctx_of(r) == "" and cg(f, "sb") == [gx], "a bind the CLI refused in part binds nothing", f.cache("sb"))
+        r = f.call("sb", "cat <<'EOF'\nfocus.py bind {}\nEOF".format(g1))
+        check(ctx_of(r) == "" and cg(f, "sb") == [gx], "a heredoc that merely contains a bind line binds nothing", f.cache("sb"))
+        f.call("sb", "focus.py unbind")
         f.drop("sb")
         f.run(f.ev("SessionStart", "sb", source="resume"))
         check(cg(f, "sb") == [], "the newest unbind leaves the session unbound", f.cache("sb"))
-        tu = f.asst("sb", bash="echo python3 focus.py bind {}".format(g1))
-        f.result("sb", tu)
+        f.call("sb", "echo python3 focus.py bind {}".format(g1))
         f.drop("sb")
         f.run(f.ev("SessionStart", "sb", source="resume"))
         check(cg(f, "sb") == [], "a command that merely mentions focus.py is not a bind", f.cache("sb"))
@@ -311,10 +333,7 @@ def main():
         # an unbound session never reprints; an unbound-by-command session stops
         f.asst("su", tokens=500000)
         check(ctx_of(f.post("su")) == "" and cg(f, "su") == [], "an unbound session never reprints at any size")
-        cmd = "python3 {}/focus.py unbind".format(f.root)
-        tu = f.asst("sc", tokens=400000, bash=cmd)
-        f.post("sc", bash=cmd)
-        f.result("sc", tu)
+        f.call("sc", "focus.py unbind", tokens=400000)
         f.asst("sc", tokens=900000)
         check(ctx_of(f.post("sc")) == "" and cg(f, "sc") == [], "after unbind the session reprints nothing")
 
@@ -339,9 +358,7 @@ def main():
     # ---------------------------------------------------------------- owed (the Stop hook)
     def owed_fixture(f, sid, g, reply, injected=True, last=None):
         f.human(sid, "please do the thing")
-        tu = f.asst(sid, tokens=20000, bash="python3 {}/focus.py bind {}".format(f.root, g))
-        r = f.post(sid, bash="python3 {}/focus.py bind {}".format(f.root, g))
-        f.result(sid, tu)
+        r = f.call(sid, "focus.py bind {}".format(g), tokens=20000)
         if injected:
             f.inject(sid, ctx_of(r))
         if reply is not None:
@@ -455,12 +472,25 @@ def main():
         r = f.run(None, args=("owner", "nonesuch"), stdin="", via_claude=False)
         check(r["rc"] == 1 and "no transcript" in r["err"], "an unknown session is refused", r)
 
+    # ---------------------------------------------------------------- the reprint body (REVIEW.md findings 2 and 3)
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("rechecks", ours="### Cross-checks we owe\n\nkeep this line")
+        body = ctx_of(f.bind("rb", g, tokens=10000))
+        check(QUOTE1 in body and "keep this line" in body and "auditor card" not in body,
+              "a goal titled with `checks` reprints its words and Ours; only the `## Checks` section is dropped", body[-300:])
+        g = f.goal("fence", ours="plan:\n```\n# run the checks first\nmake x\n```\nlast line of ours")
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 0, "a `# comment` inside a code fence in Ours is not a heading: check passes", r)
+        body = ctx_of(f.bind("rf", g, tokens=10000))
+        check("# run the checks first" in body and "last line of ours" in body, "the reprint keeps a fenced block whole", body[-300:])
+
     # ---------------------------------------------------------------- CLI and faults
     with fx() as d:
         f = Fx(d)
         g1 = f.goal("one")
         r = f.run(None, args=("bind", g1), stdin="", via_claude=False)
-        check(r["rc"] == 0 and r["out"].strip() == "bound: " + g1, "bind prints the absolute path it bound", r)
+        check(r["rc"] == 0 and r["out"].strip() == "focus: bind 1\nbound: " + g1, "bind prints `focus: bind <N>` then the absolute path it bound", r)
         (f.repo / "NOTGOAL.md").write_text("x")
         r = f.run(None, args=("bind", str(f.repo / "NOTGOAL.md")), stdin="", via_claude=False)
         check(r["rc"] == 1 and "GOAL.md" in r["err"], "bind refuses a path that is not a GOAL.md", r)
@@ -498,6 +528,19 @@ def main():
         for _ in range(30):
             times["bound PostToolUse (3 MB)"].append(f.post("sp")["ms"])
             times["bound Stop (3 MB)"].append(f.run(f.ev("Stop", "sp", stop_hook_active=False, last_assistant_message="a"))["ms"])
+        # REVIEW.md finding 4: Stop's cost is bounded by the text after the pending reprint, never by the turn's length
+        f.human("sp60", "one long turn")
+        f.pad("sp60", 60 * 1024 * 1024)
+        r = f.bind("sp60", g1, tokens=10000)
+        f.inject("sp60", ctx_of(r))
+        f.asst("sp60", tokens=10500, text="a reply without the quote")
+        times["bound Stop (60 MB one turn)"] = []
+        blocked = 0
+        for _ in range(10):
+            r = f.run(f.ev("Stop", "sp60", stop_hook_active=False, last_assistant_message="a reply without the quote"))
+            times["bound Stop (60 MB one turn)"].append(r["ms"])
+            blocked += '"block"' in r["out"]
+        check(blocked == 10, "the 60 MB turn's Stop still blocks the missing quote each time", "blocked={}".format(blocked))
         for k, v in times.items():
             v = sorted(v)
             mean, p90, mx = statistics.mean(v), v[int(len(v) * 0.9) - 1], v[-1]

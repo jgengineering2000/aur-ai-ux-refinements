@@ -40,19 +40,22 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
    Put your reading of them under `## Ours` only.
 3. `~/.claude/focus.py check <path>`. It refuses a paraphrase, a wrong line, a missing source and a missing or misordered section, naming the
    fragment and source. Fix the file, never the check.
-4. `~/.claude/focus.py bind <path>`. It refuses a path that is not an existing GOAL.md and prints the absolute path it bound. The hook sees
-   the Bash call and reprints at once. `focus.py unbind` ends it. Binding is explicit: reading a GOAL.md binds nothing.
+4. `~/.claude/focus.py bind <path>`. It refuses a path that is not an existing GOAL.md; otherwise it prints `focus: bind <N>` and one
+   `bound: <absolute path>` line per goal. The hook reads those lines from the call's output and reprints at once, so the binding is what the
+   CLI resolved (a `cd`, a relative path and a refusal included). `focus.py unbind` prints `focus: unbound` and ends it. Binding is
+   explicit: reading a GOAL.md binds nothing.
 
 ## What happens after the bind
 
 - **Reprint.** On the bind, on SessionStart after a compaction, and each time the context has grown 80,000 tokens since the last reprint, the hook
   sends the model the goal text with one instruction: put it verbatim in this turn's reply, before your decisions, ending with the goal's absolute
   path as a link. Do exactly that.
-- **Read-back.** When you stop, the Stop hook checks that every quote is in the reply. If not, it sends you back once, naming the missing quote.
-  Put the block in and stop again. A second failure is logged as ERROR and let through.
+- **Read-back.** When you stop, the Stop hook checks that every quote of each reprint since the last Stop is in your reply after it (the quotes
+  as reprinted, not as the file reads now). If not, it sends you back once, naming the missing quote. Put the block in and stop again. A
+  second failure is logged as ERROR and let through.
 - **Isolation.** The binding belongs to the session. Two sessions on two goals each see only their own; two on one goal both see it.
-- **Truth and cache.** The binding is the newest successful `focus.py bind|unbind` Bash call in the session's transcript, so it survives a
-  compaction and a resume. The cache `${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session>` can be deleted at any time and is rebuilt.
+- **Truth and cache.** The binding is what the CLI reported in the newest successful `focus.py bind|unbind` Bash call in the session's
+  transcript, so it survives a compaction and a resume. The cache `${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session>` can be deleted at any time and is rebuilt.
   A cache whose `claude` process is gone (pid missing or its start time changed) is pruned at the next SessionStart; the GOAL.md never is.
 - **Log.** `${XDG_STATE_HOME:-~/.local/state}/aur/focus.log`: one line per bind, reprint, block, prune and fault, with the values compared.
 
