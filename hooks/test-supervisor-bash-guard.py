@@ -197,6 +197,18 @@ ALLOW = [
     ("python3 \"@BRACED@/@ROOT@/commit-guard.py\" /r", "AUR tool, quoted ${HOME} form"),
     ("nice -n 10 python3 @TILDE@/@ROOT@/token-usage.py | head", "AUR tool under a wrapper, in a pipeline"),
     ("printf '%s\\n' msg | python3 @TILDE@/@ROOT@/git-scope.py commit /r -F -", "AUR tool reading stdin"),
+    # focus.py (the focus skill): four subcommands, by its resolved path, with or without python3.
+    ("python3 @TILDE@/.claude/focus.py bind /r/GOAL.md", "focus.py bind, ~/.claude form"),
+    ("@TILDE@/.claude/focus.py bind /r/GOAL.md", "focus.py bind, run directly"),
+    ("$HOME/.claude/focus.py bind /r/GOAL.md", "focus.py bind, $HOME/.claude direct"),
+    ("python3 -I @VAR@/.claude/focus.py bind /r/GOAL.md", "focus.py bind, -I, $HOME/.claude"),
+    ("python3 @HOME@/.local/aur/hooks/focus.py bind /r/GOAL.md", "focus.py bind, shared root hooks, expanded HOME"),
+    ("@TILDE@/@ROOT@/hooks/focus.py bind /r/GOAL.md", "focus.py bind, shared root hooks, direct"),
+    ("python3 \"@BRACED@/@ROOT@/hooks/focus.py\" bind /r/GOAL.md", "focus.py bind, quoted ${HOME}"),
+    ("@TILDE@/.claude/focus.py owner SESSION", "focus.py owner"),
+    ("@TILDE@/.claude/focus.py check /r/GOAL.md", "focus.py check"),
+    ("@TILDE@/.claude/focus.py unbind", "focus.py unbind"),
+    ("nice -n 10 @TILDE@/.claude/focus.py check /r/GOAL.md | head", "focus.py check under a wrapper, in a pipeline"),
     # Shell structure is not a command: only the commands inside it are judged.
     ("for b in A B; do ls -la \"$b\"; done", "all-allowed for loop"),
     ("for b in A B; do make status; done", "for loop whose body is a project allow-file prefix"),
@@ -329,6 +341,18 @@ REFUSE = [
     ("PATH=/x python3 @TILDE@/@ROOT@/git-scope.py", "PATH=/x", "assignment-denied", "assignment still judged"),
     ("python3 @TILDE@/@ROOT@/git-scope.py x > out", "> out", "redirect-to-file", "structural rules still apply"),
     ("python3 @TILDE@/@ROOT@/git-scope.py $(id)", "$(", "command-substitution", "structural rules still apply"),
+    # focus.py near-misses: four subcommands, the resolved path, structural rules still apply.
+    ("@TILDE@/.claude/focus.py show", "@TILDE@/.claude/focus.py", "first-word-not-allowed", "subcommand not admitted"),
+    ("@TILDE@/.claude/focus.py prune", "@TILDE@/.claude/focus.py", "first-word-not-allowed", "subcommand not admitted"),
+    ("@TILDE@/.claude/focus.py", "@TILDE@/.claude/focus.py", "first-word-not-allowed", "no subcommand"),
+    ("python3 @TILDE@/.claude/focus.py --help", "python3", "first-word-not-allowed", "a flag is not a subcommand"),
+    ("@TILDE@/.claude/focus.py bind x > f", "> f", "redirect-to-file", "redirect still refused"),
+    ("/tmp/focus.py bind x", "/tmp/focus.py", "first-word-not-allowed", "a different focus.py"),
+    ("python3 /tmp/focus.py bind x", "python3", "first-word-not-allowed", "a different focus.py"),
+    ("python3 @TILDE@/@ROOT@/focus.py bind x", "python3", "first-word-not-allowed", "not under hooks/"),
+    ("python3 @TILDE@/.claude/focus.py.evil bind x", "python3", "first-word-not-allowed", "exact script name"),
+    ("python3 @TILDE@/.claude/../.claude/focus.py bind x", "python3", "first-word-not-allowed", "exact path"),
+    ("@TILDE@/@ROOT@/git-scope.py status", "@TILDE@/@ROOT@/git-scope.py", "first-word-not-allowed", "direct run only for a tool with a subcommand list"),
     # Shell structure does not launder: the commands inside are judged.
     ("for b in A B; do make build; done", "make", "first-word-not-allowed", "loop body judged"),
     ("for b in A; do rm x; done", "rm", "first-word-not-allowed", "loop body judged"),
@@ -370,6 +394,7 @@ def check_allow_refuse(fx, report):
                f"{why}; stderr: {err[:300]!r}")
     for cmd, word, rule, why in REFUSE:
         cmd = expand(cmd, fx)
+        word = expand(word, fx)
         code, err, _ = invoke(fx, payload(cmd, fx.sub), env)
         missing = [f for f in REFUSE_FRAGMENTS + [f"`{word}`", f"rule {rule}"] if f not in err]
         report(code == 2 and not missing, f"want=REFUSE got={code}  main: {cmd!r}",

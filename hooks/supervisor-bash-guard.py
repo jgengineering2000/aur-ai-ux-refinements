@@ -14,7 +14,8 @@ talk past does not — so the harness enforces it.
 
 WHAT IT ALLOWS BEYOND THE READ-ONLY SET. AUR's own tools through the shared root
 (`python3 [-I] <shared root>/{git-scope,commit-guard,token-usage}.py`, with the
-root spelled as tilde, $HOME, ${HOME} or the expanded home) and shell structure: `for`/`if`/`while`/
+root spelled as tilde, $HOME, ${HOME} or the expanded home; focus.py also as ~/.claude/focus.py, with the
+subcommands owner|check|bind|unbind only) and shell structure: `for`/`if`/`while`/
 `until` and `{ }` are syntax, so only the commands inside them are judged and a
 `for` in-list is data. A loop whose condition is literally endless
 (`while true`, `until false`) is refused as unbounded.
@@ -72,7 +73,13 @@ STD_BIN_DIRS = ("/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin")
 # reachable only as `python3 [-I] <shared root>/<tool>` - an exact path, so a
 # neighbouring script or `python3 -c` is not laundered by living near them. When
 # AUR_SHARE_ROOT relocates the root (aurshare.py honours it), that absolute path is accepted too.
-AUR_TOOLS = ("git-scope.py", "commit-guard.py", "token-usage.py")
+# ONE list: (path under the shared root, subcommands admitted or None for any arguments). focus.py
+# binds a goal file (the focus skill) and reads one transcript; it is admitted for four subcommands
+# only, and also reached as ~/.claude/focus.py (a symlink the installer makes to the same file).
+FOCUS_SUBCOMMANDS = ("owner", "check", "bind", "unbind")
+AUR_TOOLS = (("git-scope.py", None), ("commit-guard.py", None), ("token-usage.py", None),
+             ("hooks/focus.py", FOCUS_SUBCOMMANDS))
+AUR_HOME_ALIASES = ((".claude/focus.py", FOCUS_SUBCOMMANDS),)   # relative to a home, not the root
 AUR_SHARED_ROOT = ".local/aur"                   # relative to a home; aurshare.SHARE
 AUR_ROOT_HEADS = ("~", "$HOME", "${HOME}")       # the spellings of "home" a shell accepts
 
@@ -775,19 +782,39 @@ def strip_structure(words, viol):
     return []
 
 
-def is_aur_tool(words):
-    """`python3 [-I] <shared root>/<tool>` for an AUR tool, any spelling of the
-    shared root that names this user's home."""
-    if command_name(words[0]) != "python3":
-        return False
-    j = 2 if words[1:2] == ["-I"] else 1
-    if len(words) <= j:
-        return False
+def aur_tool_paths():
+    """{spelling of the script path: admitted subcommands or None}, every spelling of home
+    and, when AUR_SHARE_ROOT relocates the root, that absolute root."""
     heads = AUR_ROOT_HEADS + (os.path.expanduser("~").rstrip("/"),)
-    if any(words[j] == f"{head}/{AUR_SHARED_ROOT}/{tool}" for head in heads for tool in AUR_TOOLS):
-        return True
+    out = {}
+    for head in heads:
+        for tool, subs in AUR_TOOLS:
+            out[f"{head}/{AUR_SHARED_ROOT}/{tool}"] = subs
+        for tool, subs in AUR_HOME_ALIASES:
+            out[f"{head}/{tool}"] = subs
     reloc = relocated_root()
-    return bool(reloc) and any(words[j] == f"{reloc}/{tool}" for tool in AUR_TOOLS)
+    if reloc:
+        for tool, subs in AUR_TOOLS:
+            out[f"{reloc}/{tool}"] = subs
+    return out
+
+
+def is_aur_tool(words):
+    """`[python3 [-I]] <shared root>/<tool>` for an AUR tool, any spelling of the shared root
+    that names this user's home; a tool with a subcommand list needs one of them first.
+    Running the script directly is admitted only for a tool that has such a list."""
+    paths = aur_tool_paths()
+    if command_name(words[0]) == "python3":
+        j = 2 if words[1:2] == ["-I"] else 1
+        direct = False
+    else:
+        j, direct = 0, True
+    if len(words) <= j or words[j] not in paths:
+        return False
+    subs = paths[words[j]]
+    if direct and subs is None:
+        return False
+    return subs is None or words[j + 1:j + 2] != [] and words[j + 1] in subs
 
 
 def relocated_root():
@@ -904,7 +931,9 @@ def refusal_message(viol, allow_path):
                  "command and the question it answers; keep this conversation for judgement.")
     lines.append("Allowed here: " + " ".join(SIMPLE_ALLOWED) + "; "
                  + "; ".join(CONDITIONAL_ALLOWED) + "; git " + ", ".join(GIT_ALLOWED)
-                 + "; python3 [-I] <shared root>/{" + ",".join(t[:-3] for t in AUR_TOOLS) + "}.py"
+                 + "; python3 [-I] <shared root>/{"
+                 + ",".join(t[:-3] for t, subs in AUR_TOOLS if subs is None) + "}.py; "
+                 + "; ".join(f"[python3 [-I]] {t} {'|'.join(subs)}" for t, subs in AUR_TOOLS if subs)
                  + (f"; plus prefixes in {allow_path}" if allow_path else
                     "; plus prefixes in <project>/.claude/supervisor-allow.txt")
                  + ". Pipes (|, &&, ||, ;) are fine if every part is allowed; for/if/while "
