@@ -30,9 +30,11 @@ WHAT IT DECIDES (per goal brief, in this order; the first to apply decides).
   brief-check          <toplevel>/tools/brief_check.py refuses the brief: deny
   no-verdict           no verdict file: deny
   off-task-no-replan   newest verdict says off task and no re-plan is newer: deny
-  stale-vs-commit      newest verdict older than the newest commit on the brief's
-                       branch (the `branch X` of its Lab: line, else the checked-out
-                       branch): deny
+  stale-vs-commit      newest verdict older than the newer of: the newest commit on the
+                       brief's Lab: branch (the `branch X` of its Lab: line, when it
+                       names one) and the newest commit on HEAD that touches the
+                       GOAL.md's own directory (git log -- <dir>); a commit elsewhere
+                       in the repository does not stale it: deny
   stale-vs-compaction  newest verdict older than the last compact_boundary in the
                        session transcript (skipped, and logged `compaction=none`,
                        when the transcript has no marker): deny
@@ -184,9 +186,21 @@ def last_compaction(transcript):
     return last
 
 
-def branch_of(brief_text, top):
+def branch_of(brief_text):
+    """the branch the brief's `Lab:` line names, or None"""
     m = re.search(r"^.*\bLab:[^\n]*?\bbranch\s+([\w./-]+)", brief_text, re.M)
-    return m.group(1).rstrip(".,;") if m else git(top, "rev-parse", "--abbrev-ref", "HEAD")
+    return m.group(1).rstrip(".,;") if m else None
+
+
+def newest_commit(brief_text, goal, top):
+    """epoch the verdict must not predate: the newest commit on the brief's named Lab branch (when it names one) and the
+    newest commit on HEAD that touches the goal file's own directory; a commit elsewhere does not stale a verdict"""
+    best = 0.0
+    lab = branch_of(brief_text)
+    if lab:
+        best = float(git(top, "log", "-1", "--format=%ct", lab))
+    here = git(top, "log", "-1", "--format=%ct", "HEAD", "--", os.path.dirname(goal))
+    return max(best, float(here)) if here else best
 
 
 def judge(brief, cwd, transcript):
@@ -225,12 +239,12 @@ def judge(brief, cwd, transcript):
     elif first != "verdict: on task":
         return False, "checker-fault", "{} has no `verdict: on task|off task` first line".format(verdict[1]), f
     try:
-        commit = float(git(top, "log", "-1", "--format=%ct", branch_of(open(brief, encoding="utf-8").read(), top)))
+        commit = newest_commit(open(brief, encoding="utf-8").read(), goal, top)
     except Exception as e:
         return False, "checker-fault", "newest commit unknown: {}".format(e), f
     f["commit"] = int(commit)
     if stamp_epoch(verdict[0]) < commit:
-        return False, "stale-vs-commit", "verdict {} is older than the newest commit on the branch (epoch {}); run the auditor".format(verdict[0], int(commit)), f
+        return False, "stale-vs-commit", "verdict {} is older than the newest commit on the lab branch or in the goal directory (epoch {}); run the auditor".format(verdict[0], int(commit)), f
     comp = last_compaction(transcript)
     f["compaction"] = int(comp) if comp is not None else "none"
     if comp is not None and stamp_epoch(verdict[0]) < comp:

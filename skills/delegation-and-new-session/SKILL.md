@@ -96,6 +96,8 @@ card arrives twice. A project's own settings carry only what is the project's.
   compaction is the wrong tool: its summary carries the finished phase's
   residue into the next one, so close and start clean. Never start a
   delegation near the session's token limits.
+- **A thread with a `GOAL.md` starts its kickoff with "Load the focus skill on <path>".** Without that line the new
+  session has the goal only if it happens to find the file.
 - **The kickoff prompt is the interface.** Complete, self-contained,
   ready-to-paste, re-emitted in full whenever anything changes (never "see
   above" / "with one amendment"). Open decisions are asked BEFORE the
@@ -114,6 +116,8 @@ without being remembered. For any project with a long-running goal:
 
 - **The goal file (`GOAL.md`).** The owner's own words, each quote with its raw source (file and line, or transcript and line) and its
   date, taken from the raw message and never from a summary. Our commentary sits in a last section, marked as ours. Nothing else.
+  The `focus` skill (`skills/focus/SKILL.md`) writes it, checks every quote against its source, binds it to a session, reprints it
+  in the reply every 80k tokens of context and after a compaction, and reads the reply back (hook `hooks/focus.py`).
 - **The checks at every worker start.** The brief check (the brief states its class, site and kind, its predicted result with a time,
   the comparison that will check it, and its landing gate; work that closes nothing names the run it unblocks; a brief that lists the
   items to be solved is refused), the pace check (predicted against actual since the first build line), and the prediction against the

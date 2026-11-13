@@ -11,6 +11,8 @@ execute with theirs thrown away. Its parts are generic and live in AUR:
                                    session (PreToolUse, matcher Bash)
   hooks/goal-gate.py               refuses to spawn a worker on a brief that has drifted
                                    from its project's GOAL.md (PreToolUse, matcher Agent)
+  hooks/focus.py                   reprints a line of work's GOAL.md per session and reads the
+                                   reply back (PostToolUse, SessionStart, SessionEnd, Stop)
   hooks/reply-card.sh + .md        the owner's presentation rules, put at the end
                                    of the context (UserPromptSubmit; and after a
                                    compaction, SessionStart matcher "compact")
@@ -62,6 +64,7 @@ import aurshare
 USER_LINKS = (
     ("supervisor-bash-guard.py", "hooks/supervisor-bash-guard.py"),
     ("goal-gate.py", "hooks/goal-gate.py"),
+    ("focus.py", "hooks/focus.py"),
     ("reply-card.sh", "hooks/reply-card.sh"),
     ("reply-card.md", "hooks/reply-card.md"),
     ("agents/delegate.md", "agents/delegate.md"),
@@ -83,6 +86,11 @@ HOOKS = (
     ("PreToolUse", "Bash", '"$HOME/.claude/supervisor-bash-guard.py"', 5),
     # the brief checker inside it has a 8 s timeout: a hook killed by its own timeout lets the spawn through
     ("PreToolUse", "Agent", '"$HOME/.claude/goal-gate.py"', 30),
+    # focus.py: one command, four events; it reads hook_event_name. 15 s is far above its 100 ms
+    ("PostToolUse", "*", '"$HOME/.claude/focus.py"', 15),
+    ("SessionStart", None, '"$HOME/.claude/focus.py"', 15),
+    ("SessionEnd", None, '"$HOME/.claude/focus.py"', 15),
+    ("Stop", None, '"$HOME/.claude/focus.py"', 15),
 )
 
 SETTINGS_FILES_OF_A_PROJECT = ("settings.json", "settings.local.json")

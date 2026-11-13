@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-GATE = Path(__file__).resolve().parent / "goal-gate.py"
+GATE = Path(os.environ.get("GOAL_GATE_UNDER_TEST") or Path(__file__).resolve().parent / "goal-gate.py")
 USAGE = "usage: test-goal-gate.py [-v|--verbose]\n  -v, --verbose   list every case\n  -h, --help      this text\n"
 COMMIT_TIME = "2026-01-01T10:00:00+0000"
 COMPACT_TIME = "2026-01-01T10:30:00.000Z"
@@ -52,6 +52,17 @@ class Fx:
         self.transcript = self.root / "t.jsonl"
         self.transcript.write_text(json.dumps({"type": "user"}) + "\n" +
                                    json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": COMPACT_TIME}) + "\n")
+
+    def commit_file(self, rel, when, text="x\n", branch=None):
+        """one commit at `when` (an ISO time) touching only `rel`, on `branch` (created from HEAD) when given"""
+        if branch:
+            sh(self.repo, "git", "checkout", "-q", "-b", branch)
+        (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / rel).write_text(text)
+        sh(self.repo, "git", "add", rel)
+        sh(self.repo, "git", "commit", "-q", "-m", "c " + rel, env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+        if branch:
+            sh(self.repo, "git", "checkout", "-q", "main")
 
     def verdict(self, stamp, first="verdict: on task"):
         (self.audit / f"verdict-{stamp}.md").write_text(first + "\nevidence\n")
@@ -132,6 +143,17 @@ def main():
         fx.verdict("20260101T110000Z", "verdict: off task")
     case("off task, re-plan older than the verdict: deny", 2, "off-task-no-replan", replan_older)
     case("verdict older than the newest commit: deny", 2, "stale-vs-commit", lambda fx: fx.verdict("20260101T090000Z"))
+    case("a commit outside the goal's directory, newer than the verdict: still fresh",
+         0, "ok", lambda fx: (ok_verdict(fx), fx.commit_file("src/other.txt", "2026-01-01T12:00:00+0000")))
+    case("a commit inside the goal's directory, newer than the verdict: stale",
+         2, "stale-vs-commit", lambda fx: (ok_verdict(fx), fx.commit_file("briefs/NEW.md", "2026-01-01T12:00:00+0000")))
+
+    def lab_commit(fx):
+        ok_verdict(fx)
+        fx.commit_file("src/lab.txt", "2026-01-01T12:00:00+0000", branch="mylab")
+        (fx.repo / "briefs" / "WORK.md").write_text("work\nLab: /x/labs/mylab on branch mylab\n")
+    case("a commit on the brief's named Lab branch, newer than the verdict: stale",
+         2, "stale-vs-commit", lab_commit)
     case("verdict older than the last compaction: deny", 2, "stale-vs-compaction", lambda fx: fx.verdict("20260101T102000Z"))
     case("on task, fresh: allow with the route in the log", 0, "ok", ok_verdict, log_has=("brief=", "goal=", "verdict=", "commit=", "compaction="))
     case("no transcript marker: compaction comparison skipped and said so", 0, "ok", lambda fx: (ok_verdict(fx), fx.transcript.write_text("{}\n")), log_has=("compaction=\"none\"",))

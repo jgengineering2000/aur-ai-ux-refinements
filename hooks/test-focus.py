@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Jonathan George
+"""
+test-focus: executable decision table for focus.py, the hook and CLI that reprint a GOAL.md per session.
+Every hook is run as the harness runs it: a process named `claude` (a symlink to python) is the parent, so the hook's
+session-process lookup is real. Fixtures are synthetic: no real transcript text, no picture names, no home path.
+
+    test-focus.py [-v|--verbose]      exit 0 iff every case holds
+    FOCUS_UNDER_TEST=<file>           run the table against another implementation (e.g. a stub, to see it fail first)
+"""
+import json
+import os
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+FOCUS = Path(os.environ.get("FOCUS_UNDER_TEST") or Path(__file__).resolve().parent / "focus.py")
+USAGE = "usage: test-focus.py [-v|--verbose]\n  -v, --verbose   list every case\n  -h, --help      this text\n"
+DRIVER = (
+    "import json, subprocess, sys, time\n"
+    "payload = sys.stdin.read()\n"
+    "t = time.perf_counter()\n"
+    "r = subprocess.run([sys.argv[1]] + sys.argv[2:], input=payload, capture_output=True, text=True)\n"
+    "print(json.dumps({'rc': r.returncode, 'out': r.stdout, 'err': r.stderr, 'ms': (time.perf_counter() - t) * 1000}))\n"
+)
+QUOTE1 = "Make the picture closer to the original and say so plainly"
+QUOTE2 = "never reprint a thing the owner did not ask for"
+
+
+class Fx:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.home = self.root / "home"
+        self.state = self.root / "state"
+        self.repo = self.root / "repo"
+        self.bin = self.root / "bin"
+        for d in (self.home, self.repo / "docs", self.bin):
+            d.mkdir(parents=True)
+        os.symlink(sys.executable, self.bin / "claude")
+        (self.root / "driver.py").write_text(DRIVER)
+        (self.repo / ".git").mkdir()
+        (self.repo / "docs" / "src.md").write_text("first line\nThe owner said: {} and also {} today.\nlast\n".format(QUOTE1, QUOTE2))
+        self.n = 0
+
+    def env(self):
+        e = dict(os.environ)
+        e.update(HOME=str(self.home), XDG_STATE_HOME=str(self.state))
+        return e
+
+    def goal(self, name, quotes=((QUOTE1, "docs/src.md:2"),), ours="our notes"):
+        d = self.repo / name
+        d.mkdir(parents=True, exist_ok=True)
+        body = "# Goal: {}\n\n## The owner's words\n\n".format(name)
+        for q, src in quotes:
+            body += '- "{}" ({}, 2026-11-12)\n'.format(q, src)
+        body += "\n## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Ours\n\n{}\n".format(ours)
+        (d / "GOAL.md").write_text(body)
+        return str(d / "GOAL.md")
+
+    # ---- running
+    def run(self, payload, args=(), stdin=None, via_claude=True):
+        raw = stdin if stdin is not None else json.dumps(payload)
+        cmd = [str(self.bin / "claude"), str(self.root / "driver.py"), str(FOCUS), *args] if via_claude else [str(FOCUS), *args]
+        r = subprocess.run(cmd, input=raw, env=self.env(), capture_output=True, text=True, timeout=60)
+        if not via_claude:
+            return {"rc": r.returncode, "out": r.stdout, "err": r.stderr, "ms": 0}
+        if r.returncode != 0:
+            raise RuntimeError("driver failed: " + r.stderr[:300])
+        return json.loads(r.stdout)
+
+    def popen(self, payload):
+        return subprocess.Popen([str(self.bin / "claude"), str(self.root / "driver.py"), str(FOCUS)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                env=self.env(), text=True)
+
+    # ---- transcripts
+    def tpath(self, sid):
+        return self.root / (sid + ".jsonl")
+
+    def append(self, sid, *objs):
+        with open(self.tpath(sid), "a") as fh:
+            for o in objs:
+                fh.write(json.dumps(o, separators=(",", ":")) + "\n")
+
+    def asst(self, sid, tokens=None, text=None, bash=None, cwd=None):
+        self.n += 1
+        content = []
+        if text:
+            content.append({"type": "text", "text": text})
+        if bash:
+            content.append({"type": "tool_use", "id": "tu{}".format(self.n), "name": "Bash", "input": {"command": bash}})
+        msg = {"role": "assistant", "model": "m", "content": content}
+        if tokens:
+            msg["usage"] = {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": tokens - 3}
+        self.append(sid, {"type": "assistant", "isSidechain": False, "cwd": cwd or str(self.repo), "message": msg})
+        return "tu{}".format(self.n)
+
+    def result(self, sid, tuid, err=False):
+        self.append(sid, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tuid, "is_error": err, "content": "x"}]}})
+
+    def human(self, sid, text):
+        self.append(sid, {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": text}})
+
+    def inject(self, sid, text):
+        self.append(sid, {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [text], "hookName": "PostToolUse:Bash", "hookEvent": "PostToolUse"}})
+
+    def pad(self, sid, nbytes):
+        line = {"type": "system", "subtype": "filler", "content": "x" * 1000}
+        with open(self.tpath(sid), "a") as fh:
+            for _ in range(nbytes // 1050):
+                fh.write(json.dumps(line) + "\n")
+
+    # ---- events
+    def ev(self, event, sid, **kw):
+        p = {"hook_event_name": event, "session_id": sid, "transcript_path": str(self.tpath(sid)), "cwd": str(self.repo)}
+        p.update(kw)
+        return p
+
+    def post(self, sid, bash=None, **kw):
+        p = self.ev("PostToolUse", sid, tool_name="Bash" if bash else "Read", tool_input={"command": bash} if bash else {"file_path": "/x"}, **kw)
+        return self.run(p)
+
+    def bind(self, sid, *goals, tokens=None):
+        cmd = "python3 {}/focus.py bind {}".format(self.root, " ".join(goals))
+        tu = self.asst(sid, tokens=tokens, bash=cmd)
+        r = self.post(sid, bash=cmd)
+        self.result(sid, tu)
+        return r
+
+    def drop(self, sid):
+        try:
+            os.remove(self.state / "aur" / "focus" / sid)
+        except OSError:
+            pass
+
+    def cache(self, sid):
+        p = self.state / "aur" / "focus" / sid
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def log(self):
+        p = self.state / "aur" / "focus.log"
+        return p.read_text().splitlines() if p.exists() else []
+
+
+def ctx_of(r):
+    """the additionalContext of a hook result, or ''"""
+    try:
+        return json.loads(r["out"])["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError):
+        return ""
+
+
+def cg(f, sid, key="goals"):
+    """a field of the session's cache, or None when there is no cache"""
+    c = f.cache(sid)
+    return c.get(key) if c else None
+
+
+def paths_in(text):
+    return [l.split(": ", 1)[1] for l in text.splitlines() if l.startswith("FOCUS-GOAL-PATH: ")]
+
+
+def me():
+    with open("/proc/{}/stat".format(os.getpid()), "rb") as fh:
+        raw = fh.read().decode()
+    return int(raw[raw.rindex(")") + 2:].split()[19])
+
+
+def main():
+    verbose = False
+    for a in sys.argv[1:]:
+        if a in ("-v", "--verbose"):
+            verbose = True
+        elif a in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return 0
+        else:
+            sys.stderr.write(USAGE)
+            return 64
+    fails = total = 0
+
+    def check(ok, label, detail=""):
+        nonlocal fails, total
+        total += 1
+        fails += 0 if ok else 1
+        if verbose or not ok:
+            print("  [{}] {}".format("ok  " if ok else "FAIL", label))
+            if not ok and detail:
+                print("         " + str(detail)[:400])
+
+    def fx():
+        return tempfile.TemporaryDirectory()
+
+    # ---------------------------------------------------------------- isolation
+    with fx() as d:
+        f = Fx(d)
+        g1, g2 = f.goal("one"), f.goal("two", ours="other notes")
+        r1, r2 = f.bind("s1", g1, tokens=10000), f.bind("s2", g2, tokens=10000)
+        check(paths_in(ctx_of(r1)) == [g1] and paths_in(ctx_of(r2)) == [g2], "bind reprints only the session's own goal", (r1["out"][:200], r2["out"][:200]))
+        check("our notes" in ctx_of(r1) and "other notes" not in ctx_of(r1), "the reprint carries the Ours section of its own goal only")
+        check("auditor card" not in ctx_of(r1) and "closer to the original" in ctx_of(r1), "the checks section is left out of the reprint, the owner's words are in")
+        f.asst("s1", tokens=95000)
+        f.asst("s2", tokens=95000)
+        a, b = f.post("s1"), f.post("s2")
+        check(paths_in(ctx_of(a)) == [g1] and paths_in(ctx_of(b)) == [g2], "each session reprints only its own goal at the cadence", (a["out"][:100], b["out"][:100]))
+        f.asst("s3", tokens=10000)
+        r3 = f.bind("s3", g1, tokens=10000)
+        r1b = f.bind("s1", g1, tokens=100000)
+        check(paths_in(ctx_of(r3)) == [g1] and paths_in(ctx_of(r1b)) == [g1], "two sessions bound to one goal both reprint it")
+        f.asst("s1", tokens=190000)
+        f.asst("s3", tokens=100000)
+        check(paths_in(ctx_of(f.post("s1"))) == [g1] and paths_in(ctx_of(f.post("s3"))) == [g1], "both reprint it again at their own crossing")
+        check(cg(f, "s1") == [g1] and cg(f, "s2") == [g2], "each cache holds only its own binding")
+
+    # ---------------------------------------------------------------- no loss
+    with fx() as d:
+        f = Fx(d)
+        g1, g2 = f.goal("one"), f.goal("two")
+        f.bind("sa", g1, tokens=10000)
+        f.asst("sa", tokens=20000)
+        rnd = random.Random(7)
+        ok = True
+        for i in range(8):
+            if rnd.random() < 0.7:
+                f.drop("sa")
+            ev = rnd.choice(["post", "stop", "start"])
+            if ev == "post":
+                f.post("sa")
+            elif ev == "stop":
+                f.run(f.ev("Stop", "sa", stop_hook_active=False))
+            else:
+                f.run(f.ev("SessionStart", "sa", source="resume"))
+            ok = ok and cg(f, "sa") == [g1]
+        check(ok, "after cache deletions at random points, every next event re-derives the binding from the transcript")
+        # newest bind/unbind wins, a failed bind does not count, a relative path resolves against the call's cwd
+        f.bind("sb", g1, tokens=5000)
+        cmd = "python3 {}/focus.py bind {}".format(f.root, g2)
+        tu = f.asst("sb", bash=cmd)
+        f.result("sb", tu, err=True)
+        f.drop("sb")
+        f.run(f.ev("SessionStart", "sb", source="resume"))
+        check(cg(f, "sb") == [g1], "a bind that failed (is_error) is not the binding", f.cache("sb"))
+        tu = f.asst("sb", bash="cd x && python3 {}/focus.py bind two/GOAL.md".format(f.root))
+        f.result("sb", tu)
+        f.drop("sb")
+        f.run(f.ev("SessionStart", "sb", source="resume"))
+        check(cg(f, "sb") == [g2], "a relative bind path resolves against the cwd of its own call", f.cache("sb"))
+        tu = f.asst("sb", bash="python3 {}/focus.py unbind".format(f.root))
+        f.result("sb", tu)
+        f.drop("sb")
+        f.run(f.ev("SessionStart", "sb", source="resume"))
+        check(cg(f, "sb") == [], "the newest unbind leaves the session unbound", f.cache("sb"))
+        tu = f.asst("sb", bash="echo python3 focus.py bind {}".format(g1))
+        f.result("sb", tu)
+        f.drop("sb")
+        f.run(f.ev("SessionStart", "sb", source="resume"))
+        check(cg(f, "sb") == [], "a command that merely mentions focus.py is not a bind", f.cache("sb"))
+
+    # ---------------------------------------------------------------- pruning, agents, end
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        before = Path(g1).read_bytes()
+        cd = f.state / "aur" / "focus"
+        cd.mkdir(parents=True)
+        (cd / "dead").write_text(json.dumps({"pid": 4194303, "tau": 5, "goals": [g1], "c_last": 0}))
+        (cd / "reused").write_text(json.dumps({"pid": os.getpid(), "tau": me() + 1, "goals": [g1], "c_last": 0}))
+        (cd / "alive").write_text(json.dumps({"pid": os.getpid(), "tau": me(), "goals": [g1], "c_last": 0}))
+        f.run(f.ev("SessionStart", "newone", source="startup"))
+        check(not (cd / "dead").exists(), "a cache whose process is gone is pruned at SessionStart")
+        check(not (cd / "reused").exists(), "a cache whose pid is live but whose starttime differs is pruned")
+        check((cd / "alive").exists() and (cd / "newone").exists(), "a live session's cache and the new session's cache stay")
+        check(Path(g1).read_bytes() == before, "the goal file is never touched by pruning")
+        f.run(f.ev("SessionEnd", "newone"))
+        check(not (cd / "newone").exists() and (cd / "alive").exists(), "SessionEnd deletes this session's cache only")
+        (cd / "dead2").write_text(json.dumps({"pid": 4194303, "tau": 5, "goals": [], "c_last": None}))
+        r = f.run(None, args=("prune",), stdin="", via_claude=False)
+        check(r["rc"] == 0 and not (cd / "dead2").exists() and (cd / "alive").exists(), "focus.py prune removes the dead and keeps the live", r)
+        r = f.run(f.ev("PostToolUse", "ag", tool_name="Bash", tool_input={"command": "python3 /x/focus.py bind " + g1}, agent_id="a1"))
+        check(r["out"] == "" and f.cache("ag") is None, "an event that carries agent_id is ignored", r)
+
+    # ---------------------------------------------------------------- cadence
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        f.bind("sc", g1, tokens=100000)
+        f.asst("sc", tokens=150000)
+        check(ctx_of(f.post("sc")) == "", "+50k since the last reprint: nothing")
+        f.asst("sc", tokens=179000)
+        check(ctx_of(f.post("sc")) == "", "+79k: nothing")
+        f.asst("sc", tokens=180000)
+        procs = [f.popen(None) for _ in range(8)]
+        outs = []
+        for p in procs:
+            p.stdin.write(json.dumps(f.ev("PostToolUse", "sc", tool_name="Read", tool_input={"file_path": "/x"})))
+            p.stdin.close()
+        for p in procs:
+            outs.append(ctx_of(json.loads(p.stdout.read())))
+            p.wait()
+        n = sum(1 for o in outs if o)
+        check(n == 1, "8 concurrent calls on one assistant message across the +80k crossing: exactly one reprint", "reprints={}".format(n))
+        check(cg(f, "sc", "c_last") == 180000, "the crossing sets c_last to the context", f.cache("sc"))
+        f.asst("sc", tokens=259000)
+        check(ctx_of(f.post("sc")) == "", "+79k after the crossing: nothing")
+        f.asst("sc", tokens=260000)
+        check(paths_in(ctx_of(f.post("sc"))) == [g1], "the next +80k reprints again")
+        # an unbound session never reprints; an unbound-by-command session stops
+        f.asst("su", tokens=500000)
+        check(ctx_of(f.post("su")) == "" and cg(f, "su") == [], "an unbound session never reprints at any size")
+        cmd = "python3 {}/focus.py unbind".format(f.root)
+        tu = f.asst("sc", tokens=400000, bash=cmd)
+        f.post("sc", bash=cmd)
+        f.result("sc", tu)
+        f.asst("sc", tokens=900000)
+        check(ctx_of(f.post("sc")) == "" and cg(f, "sc") == [], "after unbind the session reprints nothing")
+
+    # ---------------------------------------------------------------- compaction
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        f.bind("sk", g1, tokens=150000)
+        r = f.run(f.ev("SessionStart", "sk", source="compact"))
+        check(paths_in(ctx_of(r)) == [g1] and "compaction" in ctx_of(r), "SessionStart(compact) reprints the goal once, saying why", r["out"][:150])
+        check(r["out"].count('"hookEventName": "SessionStart"') == 1, "the compaction reprint names its event")
+        f.asst("sk", tokens=20000)
+        check(ctx_of(f.post("sk")) == "", "the next tool call after a compaction does not reprint")
+        check(cg(f, "sk", "c_last") == 20000, "it seeds c_last from the shrunken context", f.cache("sk"))
+        f.asst("sk", tokens=99000)
+        check(ctx_of(f.post("sk")) == "", "and the cadence counts from there")
+        f.asst("sk", tokens=101000)
+        check(paths_in(ctx_of(f.post("sk"))) == [g1], "+81k after the seed reprints")
+        r = f.run(f.ev("SessionStart", "unb", source="compact"))
+        check(ctx_of(r) == "", "a compaction in an unbound session prints nothing")
+
+    # ---------------------------------------------------------------- owed (the Stop hook)
+    def owed_fixture(f, sid, g, reply, injected=True, last=None):
+        f.human(sid, "please do the thing")
+        tu = f.asst(sid, tokens=20000, bash="python3 {}/focus.py bind {}".format(f.root, g))
+        r = f.post(sid, bash="python3 {}/focus.py bind {}".format(f.root, g))
+        f.result(sid, tu)
+        if injected:
+            f.inject(sid, ctx_of(r))
+        if reply is not None:
+            f.asst(sid, tokens=21000, text=reply)
+        return f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message=last if last is not None else (reply or "")))
+
+    two = ((QUOTE1, "docs/src.md:2"), (QUOTE2, "docs/src.md:2"))
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        r = owed_fixture(f, "o1", g, "Here is the goal. {}\n\n{} -- decisions follow.".format(QUOTE1, QUOTE2))
+        check(r["out"] == "", "a turn with an injection and every quote in the reply: allowed", r["out"][:200])
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        r = owed_fixture(f, "o2", g, "Here: {}   (wrapped\n  badly) ...".format(QUOTE1.replace(" ", "  ")))
+        out = json.loads(r["out"]) if r["out"] else {}
+        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and g in out.get("reason", ""),
+              "a reply missing one quote is blocked once, the reason naming the quote and the goal", r["out"][:300])
+        check(QUOTE1[:20] not in out.get("reason", ""), "the reason does not name a quote that is present (whitespace differences are normalised)")
+        r2 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="still no"))
+        check(r2["out"] == "" and any("level=ERROR" in l and "stop" in l for l in f.log()), "the same with stop_hook_active: allowed, and an ERROR line is logged", f.log()[-2:])
+        f.asst("o2", text="Fixed: {} and {}".format(QUOTE1, QUOTE2))
+        r3 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="Fixed"))
+        check(r3["out"] == "", "after the continuation carries the quotes, the Stop is allowed")
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        r = owed_fixture(f, "o3", g, "short", last="{} and {}".format(QUOTE1, QUOTE2))
+        check(r["out"] == "", "the quotes in last_assistant_message count even when the transcript lags")
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        f.bind("o4", g, tokens=10000)
+        f.human("o4", "a later question")
+        f.asst("o4", tokens=11000, text="plain answer")
+        r = f.run(f.ev("Stop", "o4", stop_hook_active=False, last_assistant_message="plain answer"))
+        check(r["out"] == "", "a turn with no injection is allowed (the injection of an earlier turn is not owed now)")
+        f.asst("o5", tokens=1000, text="hello")
+        r = f.run(f.ev("Stop", "o5", stop_hook_active=False, last_assistant_message="hello"))
+        check(r["out"] == "" and cg(f, "o5") == [], "an unbound session's Stop is allowed")
+
+    # ---------------------------------------------------------------- checker
+    with fx() as d:
+        f = Fx(d)
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True)
+        sid = "0a1b2c3d-1111-2222-3333-444455556666"
+        (tdir / (sid + ".jsonl")).write_text(
+            json.dumps({"type": "user", "message": {"role": "user", "content": "line one"}}) + "\n"
+            + json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "the owner wants   the thing\nwrapped over lines"}]}}) + "\n")
+
+        def chk(quotes):
+            g = f.goal("c", quotes=quotes)
+            return f.run(None, args=("check", g), stdin="", via_claude=False)
+        r = chk(((QUOTE1, "docs/src.md:2"), ("the owner wants the thing wrapped over lines", "transcript 0a1b2c3d line 2")))
+        check(r["rc"] == 0 and "ok: 2" in r["out"], "verbatim fragments pass, both source kinds (whitespace normalised)", r)
+        r = chk(((QUOTE1 + " ... and also " + QUOTE2, "docs/src.md:2"),))
+        check(r["rc"] == 0, "a quote with `...` is checked fragment by fragment", r)
+        r = chk((("Make the picture nearer to the original", "docs/src.md:2"),))
+        check(r["rc"] == 1 and "not verbatim" in r["err"] and "docs/src.md:2" in r["err"], "a paraphrase is refused, naming fragment and source", r)
+        r = chk(((QUOTE1, "docs/src.md:3"),))
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "a wrong line is refused", r)
+        r = chk(((QUOTE1, "docs/nothere.md:2"),))
+        check(r["rc"] == 1 and "no such file" in r["err"], "a missing source file is refused", r)
+        r = chk(((QUOTE1, "docs/src.md:99"),))
+        check(r["rc"] == 1 and "lines" in r["err"], "a line past the end is refused", r)
+        r = chk((("x", "transcript ffffffff line 1"),))
+        check(r["rc"] == 1 and "no transcript" in r["err"], "a missing transcript is refused", r)
+        r = chk((("line one", "transcript 0a1b2c3d line 2"),))
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "a wrong transcript line is refused", r)
+        r = chk((("line one", "transcript 0a1b2c3d line 9"),))
+        check(r["rc"] == 1, "a transcript line past the end is refused", r)
+        r = chk(((QUOTE1, str(f.repo / "docs" / "src.md") + ":2"),))
+        check(r["rc"] == 1 and "absolute" in r["err"], "an absolute path as a source is refused", r)
+        g = f.goal("c2")
+        t = Path(g).read_text().replace("## Ours", "## Notes")
+        Path(g).write_text(t)
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "last section" in r["err"], "a goal file whose last section is not Ours is refused", r)
+        g = f.goal("c3", ours="y" * 12000)
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "10,000" in r["err"], "a reprint over the platform's additionalContext limit is refused", r)
+
+    # ---------------------------------------------------------------- extraction
+    with fx() as d:
+        f = Fx(d)
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True)
+        sid = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff"
+        T = tdir / (sid + ".jsonl")
+        L = [
+            {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": "typed one"}},
+            {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": [{"type": "text", "text": "typed two <pasted_content>KICKOFF SECRET</pasted_content> tail"}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "TOOLOUT"}]}},
+            {"type": "user", "isMeta": True, "message": {"role": "user", "content": "<system-reminder>HOOKTEXT</system-reminder>"}},
+            {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "SUMMARY of the session"}},
+            {"type": "user", "origin": {"kind": "peer", "body": "hand-back"}, "message": {"role": "user", "content": "PEERTEXT"}},
+            {"type": "user", "turnOrigin": "scheduled", "message": {"role": "user", "content": "SCHEDULED"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ASSISTANT"}]}},
+            {"type": "user", "message": {"role": "user", "content": "typed three (older line, no origin field)"}},
+            {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "<pasted_content>ONLY A PASTE</pasted_content>"}},
+        ]
+        T.write_text("".join(json.dumps(o) + "\n" for o in L))
+        r = f.run(None, args=("owner", "9f8e7d6c"), stdin="", via_claude=False)
+        out = r["out"]
+        check("typed one" in out and "typed two" in out and "tail" in out and "typed three" in out, "extraction keeps what the owner typed", out)
+        bad = [w for w in ("KICKOFF SECRET", "TOOLOUT", "HOOKTEXT", "SUMMARY", "PEERTEXT", "SCHEDULED", "ASSISTANT", "ONLY A PASTE") if w in out]
+        check(not bad, "no pasted block, tool result, hook text, compact summary, peer or scheduled text, assistant text", bad)
+        check("--- line 1 " in out and "--- line 2 " in out and "--- line 9 " in out, "transcript line numbers are kept", out[:200])
+        r = f.run(None, args=("owner", "nonesuch"), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "no transcript" in r["err"], "an unknown session is refused", r)
+
+    # ---------------------------------------------------------------- CLI and faults
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        r = f.run(None, args=("bind", g1), stdin="", via_claude=False)
+        check(r["rc"] == 0 and r["out"].strip() == "bound: " + g1, "bind prints the absolute path it bound", r)
+        (f.repo / "NOTGOAL.md").write_text("x")
+        r = f.run(None, args=("bind", str(f.repo / "NOTGOAL.md")), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "GOAL.md" in r["err"], "bind refuses a path that is not a GOAL.md", r)
+        r = f.run(None, args=("bind", str(f.repo / "none" / "GOAL.md")), stdin="", via_claude=False)
+        check(r["rc"] == 1, "bind refuses a GOAL.md that does not exist", r)
+        before, logbefore = sorted(p.name for p in f.root.rglob("*")), f.log()
+        r = f.run(None, args=("--bogus",), stdin="", via_claude=False)
+        check(r["rc"] == 64 and "usage" in r["err"] and sorted(p.name for p in f.root.rglob("*")) == before and f.log() == logbefore,
+              "an unknown argument prints help and exits 64 with no side effect", r)
+        r = f.run(None, args=("bind",), stdin="", via_claude=False)
+        check(r["rc"] == 64, "bind with no path is a bad invocation", r)
+        r = f.run(None, args=("--help",), stdin="", via_claude=False)
+        check(r["rc"] == 0 and "usage" in r["out"], "--help prints the help and exits 0", r)
+        r = f.run(None, stdin="{ not json")
+        check(r["rc"] == 0 and any("level=ERROR" in l and "fault" in l for l in f.log()), "malformed hook input: the session continues and the fault is logged", (r, f.log()))
+        r = f.run(f.ev("Notification", "zz"))
+        check(r["rc"] == 0 and any("unhandled-event" in l for l in f.log()), "an unhandled event is logged, not silently dropped")
+
+    # ---------------------------------------------------------------- speed
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        f.pad("sp", 3 * 1024 * 1024)
+        f.asst("sp", tokens=10000, text="ok")
+        f.run(f.ev("SessionStart", "sp", source="startup"))          # unbound cache, empty goals
+        times = {"unbound PostToolUse": [], "unbound Stop": []}
+        for _ in range(30):
+            times["unbound PostToolUse"].append(f.post("sp")["ms"])
+            times["unbound Stop"].append(f.run(f.ev("Stop", "sp", stop_hook_active=False))["ms"])
+        f.bind("sp", g1, tokens=10000)
+        f.human("sp", "q")
+        f.asst("sp", tokens=10500, text="a")
+        times["bound PostToolUse (3 MB)"] = []
+        times["bound Stop (3 MB)"] = []
+        for _ in range(30):
+            times["bound PostToolUse (3 MB)"].append(f.post("sp")["ms"])
+            times["bound Stop (3 MB)"].append(f.run(f.ev("Stop", "sp", stop_hook_active=False, last_assistant_message="a"))["ms"])
+        for k, v in times.items():
+            v = sorted(v)
+            mean, p90, mx = statistics.mean(v), v[int(len(v) * 0.9) - 1], v[-1]
+            bound = 50 if k.startswith("unbound") else 100
+            print("  speed {:<26} mean {:6.1f} ms  p90 {:6.1f} ms  max {:6.1f} ms  (bound {} ms on the mean, 3 MB transcript where stated)".format(k, mean, p90, mx, bound))
+            check(mean < bound, "{} mean under {} ms".format(k, bound), "mean {:.1f}".format(mean))
+
+    print("{}/{} passed".format(total - fails, total))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

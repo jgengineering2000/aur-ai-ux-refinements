@@ -1,0 +1,855 @@
+#!/usr/bin/env -S python3 -S
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Jonathan George
+"""
+focus — keeps a line of work's GOAL.md (the owner's own words) in front of the model and the owner, per session.
+
+WHY. A supervisor under load drifts off the goal. The goal is a GOAL.md; this tool reprints it, isolated per session,
+and checks the reprint reached the owner. Grammar of GOAL.md and the procedure: the `focus` skill.
+
+HOOK MODE (no arguments; one hook JSON object on stdin; the event is hook_event_name). Events that carry agent_id are ignored.
+  PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) reprints; any other call
+                reprints when the context has grown by DELTA tokens since the last reprint
+  SessionStart  prunes dead sessions' caches; source=compact reprints once; a missing cache is re-derived (resume)
+  SessionEnd    deletes this session's cache
+  Stop          if a reprint injected in this turn is not in the reply, blocks once naming the missing quotes
+The reprint is additionalContext carrying one instruction: put the block verbatim in the reply. (A hook's systemMessage
+does not show in the VS Code panel: measured 2026-11-12.)
+
+TRUTH AND CACHE. The binding of a session is the goal paths of the newest successful `focus.py bind|unbind` Bash call in
+its transcript. The cache ${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session> {pid, tau, goals, c_last} is derived
+from that and can be deleted at any time; a session whose process is gone (pid missing or its starttime differs) is pruned.
+
+CLI.  focus.py bind GOAL.md...  | unbind | show [session] | owner SESSION | check GOAL.md | prune | --help
+Exit: 0 ok, 1 refused, 64 bad invocation (an unrecognised argument runs nothing).
+Log: ${XDG_STATE_HOME:-~/.local/state}/aur/focus.log, one line per decision that changes something or refuses (a
+PostToolUse that does nothing is not logged): ts, level, session, event, rule and the values compared.
+"""
+
+import fcntl
+import os
+import sys
+import time
+
+# json, re, shlex and glob cost about 30 ms to import (measured 2026-11-12), more than the rest of an unbound session's
+# hook call: they are loaded by heavy() only after the raw fast path (unbound_event) has had its say.
+json = re = shlex = glob = None
+PASTED = BULLET = SRC_PATH = SRC_TR = None
+
+DELTA = 80000                      # tokens between reprints (owner, 2026-11-12: "80k token increments")
+MAX_INJECT = 9800                  # the platform moves an additionalContext over 10,000 characters to a file
+LOG_CAP_BYTES = 8 * 1024 * 1024
+TAIL_BYTES = 1 << 20
+MARK = "FOCUS REPRINT"
+PATH_KEY = "FOCUS-GOAL-PATH: "
+HELP = """usage: focus.py                      (hook mode: one hook JSON object on stdin)
+       focus.py bind GOAL.md...       bind this session to those goal files and reprint them
+       focus.py unbind                unbind this session
+       focus.py show [SESSION]        list the caches (session, process, liveness, goals)
+       focus.py owner SESSION         print the text the owner typed in that session, with transcript line numbers
+       focus.py check GOAL.md         verify the grammar and that every quote is verbatim in its source
+       focus.py prune                 delete the caches of sessions whose process is gone
+       focus.py -h | --help           this text
+exit 0 ok, 1 refused, 64 bad invocation
+"""
+
+
+def heavy():
+    global json, re, shlex, glob, PASTED, BULLET, SRC_PATH, SRC_TR
+    import glob as _glob
+    import json as _json
+    import re as _re
+    import shlex as _shlex
+    json, re, shlex, glob = _json, _re, _shlex, _glob
+    PASTED = re.compile(r"<pasted_content\b.*?</pasted_content>", re.S)
+    BULLET = re.compile(r'^- "(.*)" \((.+), (\d{4}-\d\d-\d\d)\)\s*$', re.S)
+    SRC_PATH = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
+    SRC_TR = re.compile(r"^transcript (?P<s>[0-9a-f-]{6,}) lines? (?P<a>\d+)(?:-(?P<b>\d+))?$")
+
+
+def raw_field(raw, name):
+    """the string value of a top-level-looking "name": "value" in raw JSON bytes, or None (no parsing: the fast path only)"""
+    i = raw.find(b'"' + name + b'"')
+    if i < 0:
+        return None
+    j = i + len(name) + 2
+    while j < len(raw) and raw[j:j + 1] in b": \t\r\n":
+        j += 1
+    if raw[j:j + 1] != b'"':
+        return None
+    k = raw.find(b'"', j + 1)
+    return raw[j + 1:k].decode("ascii", "replace") if k > j else None
+
+
+def unbound_event(raw):
+    """True when the hook event needs nothing: from an agent, or a PostToolUse/Stop of a session whose cache says unbound
+    and that cannot be a bind (the payload never mentions focus.py). Reads the cache once; imports nothing."""
+    if b'"agent_id"' in raw:
+        return True
+    if b"focus.py" in raw or raw_field(raw, b"hook_event_name") not in ("PostToolUse", "Stop"):
+        return False
+    sid = raw_field(raw, b"session_id")
+    if not sid or not all(c.isalnum() or c in "-_" for c in sid):
+        return False
+    try:
+        with open(cache_path(sid), "rb") as fh:
+            return b'"goals": []' in fh.read()
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- paths, log
+def state_root():
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "aur")
+
+
+def log(level, session, event, rule, **kv):
+    path = os.path.join(state_root(), "focus.log")
+    line = "ts={} level={} session={} event={} rule={}".format(time.strftime("%Y-%m-%dT%H:%M:%S%z"), level, session or "-", event, rule)
+    for k, v in kv.items():
+        line += " {}={}".format(k, json.dumps(str(v)) if v is not None else "-")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            if os.path.getsize(path) > LOG_CAP_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    except OSError as e:
+        sys.stderr.write("focus: WARNING could not write {}: {}; {}\n".format(path, e, line))
+
+
+def cache_dir():
+    return os.path.join(state_root(), "focus")
+
+
+def cache_path(sid):
+    return os.path.join(cache_dir(), sid)
+
+
+# ---------------------------------------------------------------- process liveness
+def stat_fields(pid):
+    """the /proc/<pid>/stat fields after the command name, or None when the process is gone"""
+    try:
+        with open("/proc/{}/stat".format(pid), "rb") as fh:
+            raw = fh.read().decode("utf-8", "replace")
+        return raw[raw.rindex(")") + 2:].split()
+    except (OSError, ValueError):
+        return None
+
+
+def starttime(pid):
+    """field 22 of /proc/<pid>/stat (clock ticks since boot), or None when the process is gone"""
+    f = stat_fields(pid)
+    try:
+        return int(f[19]) if f else None
+    except (ValueError, IndexError):
+        return None
+
+
+def comm(pid):
+    try:
+        with open("/proc/{}/comm".format(pid), "rb") as fh:
+            return fh.read().decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def ppid(pid):
+    f = stat_fields(pid)
+    try:
+        return int(f[1]) if f else 0
+    except (ValueError, IndexError):
+        return 0
+
+
+def session_process():
+    """(pid, starttime) of the nearest ancestor whose comm is `claude`, else (None, None)"""
+    p = os.getppid()
+    for _ in range(64):
+        if p <= 1:
+            break
+        if comm(p) == "claude":
+            return p, starttime(p)
+        p = ppid(p)
+    return None, None
+
+
+def live(pid, tau):
+    return pid is not None and tau is not None and starttime(pid) == tau
+
+
+# ---------------------------------------------------------------- transcript
+def read_tail(path, nbytes):
+    """(lines, whole): the complete lines of the last nbytes of the file; whole is True when that reaches the start"""
+    size = os.path.getsize(path)
+    with open(path, "rb") as fh:
+        start = max(0, size - nbytes)
+        fh.seek(start)
+        raw = fh.read()
+    lines = raw.split(b"\n")
+    if start > 0:
+        lines = lines[1:]
+    return [l for l in lines if l.strip()], start == 0
+
+
+def parse(line):
+    try:
+        o = json.loads(line)
+        return o if isinstance(o, dict) else None
+    except ValueError:
+        return None
+
+
+def context_tokens(path):
+    """input + cache-creation + cache-read tokens of the newest main-thread assistant message, or None"""
+    nbytes = TAIL_BYTES
+    while True:
+        lines, whole = read_tail(path, nbytes)
+        for raw in reversed(lines):
+            if b'"type":"assistant"' not in raw:
+                continue
+            o = parse(raw)
+            if not o or o.get("type") != "assistant" or o.get("isSidechain"):
+                continue
+            m = o.get("message") or {}
+            if m.get("model") == "<synthetic>":
+                continue
+            u = m.get("usage") or {}
+            n = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+            if n > 0:
+                return n
+        if whole:
+            return None
+        nbytes *= 4
+
+
+def blocks(msg):
+    c = (msg or {}).get("content")
+    if isinstance(c, str):
+        return [{"type": "text", "text": c}]
+    return [b for b in (c or []) if isinstance(b, dict)]
+
+
+def is_tool_result(o):
+    return any(b.get("type") == "tool_result" for b in blocks(o.get("message")))
+
+
+def starts_turn(o):
+    """a user line that is not a tool result and not a harness line"""
+    return o.get("type") == "user" and not o.get("isMeta") and not is_tool_result(o)
+
+
+SYSTEM_TAGS = ("<system-reminder>", "<command-name>", "<command-message>", "<local-command", "<task-notification>",
+               "<user-prompt-submit-hook>", "[Request interrupted")
+
+
+def owner_text(o):
+    """the text the owner typed in a user line, or None when the line is not the owner's"""
+    if o.get("type") != "user" or o.get("isMeta") or o.get("isCompactSummary") or is_tool_result(o):
+        return None
+    org = o.get("origin")
+    if org is not None and (not isinstance(org, dict) or org.get("kind") != "human"):
+        return None
+    if o.get("turnOrigin") not in (None, "human"):
+        return None
+    out = []
+    for b in blocks(o.get("message")):
+        if b.get("type") != "text":
+            continue
+        t = PASTED.sub("", b.get("text") or "").strip()
+        if t and not t.startswith(SYSTEM_TAGS):
+            out.append(t)
+    return "\n".join(out) or None
+
+
+def all_text(o):
+    return "\n".join(b.get("text") or "" for b in blocks(o.get("message")) if b.get("type") == "text")
+
+
+# ---------------------------------------------------------------- binding from the transcript
+def command_binding(cmd):
+    """("bind", [paths as typed]) | ("unbind", []) | None, for the LAST focus.py bind/unbind in a Bash command"""
+    if "focus.py" not in cmd:
+        return None
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        return None
+    segs, cur = [], []
+    for t in toks:
+        if t and set(t) <= set(";&|()"):
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    segs.append(cur)
+    found = None
+    for s in segs:
+        while s and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", s[0]):
+            s = s[1:]
+        if s and os.path.basename(s[0]).startswith("python"):
+            s = s[1:]
+            while s and s[0].startswith("-"):
+                s = s[1:]
+        if len(s) >= 2 and os.path.basename(s[0]) == "focus.py" and s[1] in ("bind", "unbind"):
+            found = ("bind", s[2:]) if s[1] == "bind" else ("unbind", [])
+    return found
+
+
+def resolve(paths, cwd):
+    out = []
+    for p in paths:
+        p = os.path.expanduser(p)
+        out.append(os.path.normpath(p if os.path.isabs(p) else os.path.join(cwd or "", p)))
+    return out
+
+
+def recover(path):
+    """goal paths bound by the newest successful bind/unbind Bash call in the transcript (the whole file, once)"""
+    calls, failed = [], set()
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    if b"focus.py" not in raw:
+        return []
+    for line in raw.split(b"\n"):
+        if b"focus.py" not in line and b"tool_result" not in line:
+            continue
+        o = parse(line)
+        if not o:
+            continue
+        if o.get("type") == "assistant" and not o.get("isSidechain"):
+            for b in blocks(o.get("message")):
+                if b.get("type") == "tool_use" and b.get("name") == "Bash":
+                    cb = command_binding((b.get("input") or {}).get("command") or "")
+                    if cb:
+                        calls.append((b.get("id"), cb, o.get("cwd")))
+        elif o.get("type") == "user":
+            for b in blocks(o.get("message")):
+                if b.get("type") == "tool_result" and b.get("is_error"):
+                    failed.add(b.get("tool_use_id"))
+    goals = []
+    for tid, (kind, paths), cwd in calls:
+        if tid in failed:
+            continue
+        goals = resolve(paths, cwd) if kind == "bind" else []
+    return goals
+
+
+# ---------------------------------------------------------------- GOAL.md
+WORDS_H, CHECKS_H, OURS_H = "## The owner's words", "## Checks", "## Ours"
+
+
+def sections(text):
+    """[(heading line, [body lines])] in order; the first entry is the text before any heading"""
+    out = [("", [])]
+    for ln in text.split("\n"):
+        if ln.startswith("#"):
+            out.append((ln.rstrip(), []))
+        else:
+            out[-1][1].append(ln)
+    return out
+
+
+def words(text):
+    """([(quote, source, date)], [malformed bullet text]) of the owner's-words section"""
+    ws, bad = [], []
+    for h, body in sections(text):
+        if h != WORDS_H:
+            continue
+        items, cur = [], None
+        for ln in body:
+            if ln.startswith("- "):
+                cur = [ln]
+                items.append(cur)
+            elif cur is not None and ln.strip():
+                cur.append(ln.strip())
+            elif not ln.strip():
+                cur = None
+        for it in items:
+            m = BULLET.match(" ".join(it))
+            if m:
+                ws.append((m.group(1), m.group(2), m.group(3)))
+            else:
+                bad.append(" ".join(it)[:120])
+    return ws, bad
+
+
+def reprint_body(text):
+    """the goal file without its checks section(s)"""
+    keep, skipping, level = [], False, 0
+    for ln in text.split("\n"):
+        if ln.startswith("#"):
+            lv = len(ln) - len(ln.lstrip("#"))
+            if skipping and lv <= level:
+                skipping = False
+            if not skipping and "checks" in ln.lower():
+                skipping, level = True, lv
+        if not skipping:
+            keep.append(ln)
+    return "\n".join(keep).strip("\n")
+
+
+def norm(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def fragments(q):
+    return [norm(f) for f in q.split("...") if norm(f)]
+
+
+def reprint_text(goals, reason):
+    parts = ["{} ({}). The owner's rule: the goal is reprinted in your reply. In your next reply, before any decision, put each "
+             "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim (every quote word for word), then end it with its "
+             "link line. A Stop hook reads your reply back and sends it back once if a quote is missing.".format(MARK, reason)]
+    for g in goals:
+        try:
+            with open(g, encoding="utf-8") as fh:
+                body = reprint_body(fh.read())
+        except OSError as e:
+            parts.append("{}{}\n(unreadable: {})".format(PATH_KEY, g, e))
+            continue
+        parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END\nLink line: [{}]({})".format(PATH_KEY, g, len(body.encode()), body, g, g))
+    return "\n\n".join(parts)
+
+
+# ---------------------------------------------------------------- sources and the checker
+def repo_root(start):
+    d = os.path.abspath(start)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        if os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+
+
+def find_transcript(prefix):
+    home = os.path.expanduser("~")
+    hits = sorted(glob.glob(os.path.join(home, ".claude", "projects", "*", prefix + "*.jsonl")))
+    return hits[0] if hits else None
+
+
+
+
+def source_text(src, root):
+    """(text, None) of the cited lines, or (None, why)"""
+    m = SRC_TR.match(src)
+    if m:
+        t = find_transcript(m.group("s"))
+        if not t:
+            return None, "no transcript of session {} under ~/.claude/projects".format(m.group("s"))
+        a, b = int(m.group("a")), int(m.group("b") or m.group("a"))
+        out = []
+        with open(t, "rb") as fh:
+            for n, line in enumerate(fh, 1):
+                if n > b:
+                    break
+                if n >= a:
+                    o = parse(line)
+                    out.append(all_text(o) if o and o.get("type") == "user" else "")
+        return ("\n".join(out), None) if out else (None, "transcript {} has no line {}".format(m.group("s"), a))
+    m = SRC_PATH.match(src)
+    if m:
+        if os.path.isabs(m.group("p")):
+            return None, "absolute path in a source (use a repo-relative path)"
+        if root is None:
+            return None, "no git repository above the goal file to resolve {}".format(m.group("p"))
+        f = os.path.join(root, m.group("p"))
+        if not os.path.isfile(f):
+            return None, "no such file {}".format(m.group("p"))
+        a, b = int(m.group("a")), int(m.group("b") or m.group("a"))
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            ls = fh.read().split("\n")
+        if a < 1 or b > len(ls) or a > b:
+            return None, "{} has {} lines, cited {}-{}".format(m.group("p"), len(ls), a, b)
+        return "\n".join(ls[a - 1:b]), None
+    return None, "source is neither <repo-relative path>:<line> nor `transcript <session-id prefix> line <N>`"
+
+
+def check_goal(path):
+    """list of problems (empty means the goal file is valid)"""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as e:
+        return ["cannot read {}: {}".format(path, e)]
+    probs = []
+    heads = [h for h, _ in sections(text)[1:]]
+    if not re.match(r"^# Goal: \S", heads[0] if heads else ""):
+        probs.append("first heading must be `# Goal: <thread>`")
+    for want in (WORDS_H, CHECKS_H):
+        if want not in heads:
+            probs.append("missing section `{}`".format(want))
+    if not heads or heads[-1] != OURS_H:
+        probs.append("`{}` must be the last section".format(OURS_H))
+    ws, bad = words(text)
+    probs += ["malformed bullet (want - \"<verbatim>\" (<source>, <YYYY-MM-DD>)): " + b for b in bad]
+    root = repo_root(os.path.dirname(os.path.abspath(path)))
+    for q, src, _ in ws:
+        t, why = source_text(src, root)
+        if t is None:
+            probs.append("source {!r} refused: {}".format(src, why))
+            continue
+        nt = norm(t)
+        for f in fragments(q):
+            if f not in nt:
+                probs.append("fragment not verbatim in {}: {!r}".format(src, f[:100]))
+    n = len(reprint_text([os.path.abspath(path)], "x"))
+    if n > MAX_INJECT:
+        probs.append("the reprint is {} characters; the platform moves an additionalContext over 10,000 to a file (limit {})".format(n, MAX_INJECT))
+    return probs
+
+
+# ---------------------------------------------------------------- cache
+def load_cache(sid):
+    try:
+        with open(cache_path(sid), encoding="utf-8") as fh:
+            c = json.load(fh)
+        if not isinstance(c, dict) or not isinstance(c.get("goals"), list):
+            raise ValueError("shape")
+        return c
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        log("ERROR", sid, "cache", "unreadable-cache-deleted", path=cache_path(sid), err="{}: {}".format(type(e).__name__, e))
+        try:
+            os.remove(cache_path(sid))
+        except OSError:
+            pass
+        return None
+
+
+def save_cache(sid, c):
+    os.makedirs(cache_dir(), exist_ok=True)
+    tmp = cache_path(sid) + ".tmp{}".format(os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(c, fh)
+    os.replace(tmp, cache_path(sid))
+
+
+class Lock:
+    def __init__(self, sid):
+        os.makedirs(cache_dir(), exist_ok=True)
+        self.fd = os.open(cache_path(sid) + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+
+    def __enter__(self):
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        os.close(self.fd)
+
+
+def prune(skip=None):
+    """delete the caches of dead sessions; returns the session ids removed"""
+    gone = []
+    try:
+        names = os.listdir(cache_dir())
+    except OSError:
+        return gone
+    for n in names:
+        if n.endswith(".lock") or ".tmp" in n or n == skip:
+            continue
+        try:
+            with open(os.path.join(cache_dir(), n), encoding="utf-8") as fh:
+                c = json.load(fh)
+            alive = live(c.get("pid"), c.get("tau"))
+            why = "process {} recorded starttime {} now {}".format(c.get("pid"), c.get("tau"), starttime(c.get("pid")) if c.get("pid") else None)
+        except (OSError, ValueError) as e:
+            alive, why = False, "unreadable cache: {}".format(e)
+        if not alive:
+            for suffix in ("", ".lock"):
+                try:
+                    os.remove(os.path.join(cache_dir(), n + suffix))
+                except OSError:
+                    pass
+            log("INFO", n, "prune", "dead-session", compared=why)
+            gone.append(n)
+    return gone
+
+
+def ensure_cache(sid, tp):
+    """the session's cache, built from its transcript when missing (under the lock)"""
+    c = load_cache(sid)
+    if c is not None:
+        return c
+    with Lock(sid):
+        c = load_cache(sid)
+        if c is not None:
+            return c
+        pid, tau = session_process()
+        goals = [g for g in recover(tp) if os.path.isfile(g)] if tp else []
+        c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
+        save_cache(sid, c)
+        log("INFO", sid, "recover", "cache-rebuilt-from-transcript", goals=goals, pid=pid, tau=tau, transcript=tp)
+    return c
+
+
+# ---------------------------------------------------------------- hook mode
+def emit(event, text):
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+def cmd_post_tool_use(d):
+    sid, tp = d.get("session_id"), d.get("transcript_path")
+    if not sid:
+        return
+    binding = None
+    if d.get("tool_name") == "Bash":
+        binding = command_binding(((d.get("tool_input") or {}).get("command")) or "")
+    if binding is None:
+        c = ensure_cache(sid, tp)                    # present: one stat and a small read; missing: rebuilt once
+        if not c["goals"]:
+            return                                   # the fast path for an unbound session
+    ctx = context_tokens(tp) if tp and os.path.isfile(tp) else None
+    out = None
+    with Lock(sid):
+        c = load_cache(sid) or {"pid": None, "tau": None, "goals": [], "c_last": None}
+        if binding is not None:
+            kind, paths = binding
+            if kind == "unbind":
+                c["goals"], c["c_last"] = [], None
+                log("INFO", sid, "unbind", "explicit")
+            else:
+                goals = [g for g in resolve(paths, d.get("cwd")) if os.path.isfile(g)]
+                if not goals:
+                    log("ERROR", sid, "bind", "no-existing-goal-file", paths=paths, cwd=d.get("cwd"))
+                    return
+                if not live(c.get("pid"), c.get("tau")):
+                    c["pid"], c["tau"] = session_process()
+                c["goals"], c["c_last"] = goals, ctx
+                out = reprint_text(goals, "bound this session")
+                log("INFO", sid, "bind", "reprint", goals=goals, context=ctx)
+        elif c["goals"]:
+            last = c.get("c_last")
+            if ctx is None:
+                return
+            if last is None:
+                c["c_last"] = ctx
+                log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
+            elif ctx - last >= DELTA:
+                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000))
+                log("INFO", sid, "reprint", "cadence", context=ctx, c_last=last, delta=DELTA, goals=c["goals"])
+                c["c_last"] = ctx
+            elif ctx < last:
+                log("INFO", sid, "reseed", "context-shrank-without-compaction", context=ctx, c_last=last)
+                c["c_last"] = ctx
+            else:
+                return
+        else:
+            return
+        save_cache(sid, c)
+    if out:
+        emit("PostToolUse", out)
+
+
+def cmd_session_start(d):
+    sid, tp, src = d.get("session_id"), d.get("transcript_path"), d.get("source")
+    if not sid:
+        return
+    prune(skip=sid)
+    pid, tau = session_process()
+    out = None
+    with Lock(sid):
+        c = load_cache(sid)
+        if c is None:
+            goals = [g for g in recover(tp) if os.path.isfile(g)] if tp and os.path.isfile(tp) else []
+            c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
+            log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, pid=pid, tau=tau)
+        c["pid"], c["tau"] = pid, tau
+        if src == "compact" and c["goals"]:
+            out = reprint_text(c["goals"], "after a compaction")
+            c["c_last"] = None
+            log("INFO", sid, "session-start", "reprint-after-compaction", goals=c["goals"])
+        save_cache(sid, c)
+    if out:
+        emit("SessionStart", out)
+
+
+def cmd_session_end(d):
+    sid = d.get("session_id")
+    if not sid:
+        return
+    for suffix in ("", ".lock"):
+        try:
+            os.remove(cache_path(sid) + suffix)
+        except OSError:
+            pass
+    log("INFO", sid, "session-end", "cache-deleted")
+
+
+def turn_injections(tp, last_msg):
+    """[(goal paths, assistant text after the injection)] for each reprint injected in the current turn"""
+    nbytes = TAIL_BYTES
+    while True:
+        lines, whole = read_tail(tp, nbytes)
+        objs = [o for o in (parse(l) for l in lines) if o]
+        start = None
+        for i in range(len(objs) - 1, -1, -1):
+            if starts_turn(objs[i]):
+                start = i
+                break
+        if start is not None or whole:
+            break
+        nbytes *= 4
+    objs = objs[(start or 0):]
+    inj = []
+    for i, o in enumerate(objs):
+        a = o.get("attachment") if o.get("type") == "attachment" else None
+        if not a or a.get("type") != "hook_additional_context":
+            continue
+        content = a.get("content")
+        s = "\n".join(content) if isinstance(content, list) else str(content or "")
+        if MARK not in s:
+            continue
+        paths = [p.strip() for p in re.findall(r"^" + re.escape(PATH_KEY) + r"(.+)$", s, re.M)]
+        text = "\n".join(all_text(x) for x in objs[i + 1:] if x.get("type") == "assistant" and not x.get("isSidechain"))
+        inj.append((paths, text + "\n" + (last_msg or "")))
+    return inj
+
+
+def cmd_stop(d):
+    sid, tp = d.get("session_id"), d.get("transcript_path")
+    if not sid or not tp or not os.path.isfile(tp):
+        return
+    c = ensure_cache(sid, tp)
+    if not c["goals"]:
+        return
+    owed = []
+    for paths, text in turn_injections(tp, d.get("last_assistant_message")):
+        nt = norm(text)
+        for g in paths:
+            try:
+                with open(g, encoding="utf-8") as fh:
+                    ws, _ = words(fh.read())
+            except OSError as e:
+                log("ERROR", sid, "stop", "goal-unreadable", goal=g, err=e)
+                continue
+            miss = [f for q, _, _ in ws for f in fragments(q) if f not in nt]
+            if miss:
+                owed.append((g, miss))
+    if not owed:
+        return
+    desc = "; ".join("{} lacks {}".format(g, " | ".join(repr(m[:70]) for m in miss[:3]) + (" (+{} more)".format(len(miss) - 3) if len(miss) > 3 else "")) for g, miss in owed)
+    if d.get("stop_hook_active"):
+        log("ERROR", sid, "stop", "owed-after-block-allowed", owed=desc)
+        return
+    log("INFO", sid, "stop", "block-once", owed=desc)
+    sys.stdout.write(json.dumps({"decision": "block", "reason": "FOCUS: the goal reprint injected this turn is not in your reply ({}). Put each "
+                                 "reprinted block verbatim in your reply, before your decisions, ending with its link line.".format(desc)}))
+
+
+HANDLERS = {"PostToolUse": cmd_post_tool_use, "SessionStart": cmd_session_start, "SessionEnd": cmd_session_end, "Stop": cmd_stop}
+
+
+def hook_main():
+    sid = None
+    raw = sys.stdin.buffer.read()
+    try:
+        if unbound_event(raw):
+            return 0
+    except Exception:       # the fast path only skips work; on any doubt the full path decides
+        pass
+    heavy()
+    try:
+        d = json.loads(raw.decode("utf-8", "replace"))
+        sid = d.get("session_id")
+        if d.get("agent_id"):
+            return 0
+        h = HANDLERS.get(d.get("hook_event_name"))
+        if h is None:
+            log("ERROR", sid, str(d.get("hook_event_name")), "unhandled-event")
+            return 0
+        h(d)
+    except Exception as e:     # a hook must never break the session: log with the route and let it continue
+        log("ERROR", sid, "hook", "fault", err="{}: {}".format(type(e).__name__, e))
+        sys.stderr.write("focus: WARNING {}: {}\n".format(type(e).__name__, e))
+    return 0
+
+
+# ---------------------------------------------------------------- CLI
+def cli_owner(sid):
+    t = find_transcript(sid)
+    if not t:
+        sys.stderr.write("focus: no transcript of session {!r} under ~/.claude/projects\n".format(sid))
+        return 1
+    with open(t, "rb") as fh:
+        for n, line in enumerate(fh, 1):
+            o = parse(line)
+            txt = owner_text(o) if o else None
+            if txt:
+                sys.stdout.write("--- line {} {}\n{}\n".format(n, (o.get("timestamp") or "")[:19], txt))
+    return 0
+
+
+def cli_show(args):
+    try:
+        names = sorted(n for n in os.listdir(cache_dir()) if not n.endswith(".lock") and ".tmp" not in n)
+    except OSError:
+        names = []
+    for n in names:
+        if args and not n.startswith(args[0]):
+            continue
+        c = load_cache(n)
+        if c is None:
+            continue
+        sys.stdout.write("{} pid={} live={} c_last={} goals={}\n".format(n, c.get("pid"), live(c.get("pid"), c.get("tau")), c.get("c_last"), c["goals"]))
+    return 0
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        return hook_main()
+    heavy()
+    if a in (["-h"], ["--help"]):
+        sys.stdout.write(HELP)
+        return 0
+    cmd, rest = a[0], a[1:]
+    if cmd == "bind" and rest:
+        paths = [os.path.abspath(os.path.expanduser(p)) for p in rest]
+        for p in paths:
+            if os.path.basename(p) != "GOAL.md" or not os.path.isfile(p):
+                sys.stderr.write("focus: refused, {} is not an existing GOAL.md\n".format(p))
+                log("ERROR", "-", "cli-bind", "not-a-goal-file", path=p)
+                return 1
+        for p in paths:
+            sys.stdout.write("bound: {}\n".format(p))
+        return 0
+    if cmd == "unbind" and not rest:
+        sys.stdout.write("unbound\n")
+        return 0
+    if cmd == "show":
+        return cli_show(rest)
+    if cmd == "owner" and len(rest) == 1:
+        return cli_owner(rest[0])
+    if cmd == "check" and len(rest) == 1:
+        probs = check_goal(rest[0])
+        for p in probs:
+            sys.stderr.write("focus: check refused: {}\n".format(p))
+        if probs:
+            log("ERROR", "-", "cli-check", "refused", goal=os.path.abspath(rest[0]), problems=len(probs), first=probs[0])
+            return 1
+        with open(rest[0], encoding="utf-8") as fh:
+            sys.stdout.write("ok: {} quotes verbatim in their sources\n".format(len(words(fh.read())[0])))
+        return 0
+    if cmd == "prune" and not rest:
+        sys.stdout.write("pruned {}\n".format(len(prune())))
+        return 0
+    sys.stderr.write("focus: unrecognised arguments {!r}\n{}".format(a, HELP))
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())
