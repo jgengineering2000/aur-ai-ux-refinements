@@ -16,6 +16,10 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 
 ## The owner's words
 
+"<verbatim>" (<source>, <YYYY-MM-DD>) "<verbatim>" (<source>, <YYYY-MM-DD>) ...
+
+## The owner's words, in full
+
 - "<verbatim text>" (<source>, <YYYY-MM-DD>)
 
 ## Checks
@@ -27,16 +31,23 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 <our commentary: criteria, model, plan. Last section.>
 ```
 
+- `## The owner's words` is ONE paragraph of fragments, each `"<verbatim>" (<source>, <date>)`, separated by spaces, or (older form, still valid)
+  a list of `- "<verbatim>" (<source>, <date>)` bullets. Never both: a mixed section is refused, and so is any paragraph text outside a fragment
+  (the refusal names it).
+- The paragraph is for the drift points: the few words the model must have in front of it every 80k tokens. The optional
+  `## The owner's words, in full` (after the words, before Checks; bullet form only) is the auditor's reference: `check` verifies it, the reprint
+  leaves it out, and the Stop hook does not ask for it.
 - A source is `<repo-relative path>:<line>` (or `:<a>-<b>`) or `transcript <session-id prefix> line <N>` (or `lines <a>-<b>`); never an absolute path.
 - A quote is verbatim: whitespace may differ, nothing else. `...` inside a quote skips text between two verbatim fragments.
 - Take quotes from the raw message, never from a summary, a recap or a supervisor's paraphrase.
-- The reprint (the file minus the Checks section) must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
+- The reprint (the file minus the Checks and full-list sections) must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
 
 ## Procedure
 
 1. Run `~/.claude/focus.py owner <session-id>` for the session where the owner spoke. It prints what the owner typed (no tool results, hook text,
    compact summaries, peer hand-backs or pasted blocks) under `--- line <N>` headers; those N are the transcript line numbers a source cites.
-2. Select the high-level lines: the goal, the criteria, the rulings. Copy them verbatim into `## The owner's words` with their source and date.
+2. Select the high-level lines: the goal, the criteria, the rulings. Copy the few that name the drift points verbatim into the `## The owner's words`
+   paragraph, each with its source and date; put the complete list in `## The owner's words, in full`.
    Put your reading of them under `## Ours` only.
 3. `~/.claude/focus.py check <path>`. It refuses a paraphrase, a wrong line, a missing source and a missing or misordered section, naming the
    fragment and source. Fix the file, never the check.
@@ -51,7 +62,7 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 - **Reprint.** On the bind, on SessionStart after a compaction, and each time the context has grown 80,000 tokens since the last reprint, the hook
   sends the model the goal text with one instruction: put it verbatim in this turn's reply, before your decisions, ending with the goal's absolute
   path as a link. Do exactly that.
-- **Read-back.** When you stop, the Stop hook checks that every quote of each reprint since the last Stop is in your reply after it (the quotes
+- **Read-back.** When you stop, the Stop hook checks that every fragment (or bullet quote) of each reprint since the last Stop is in your reply after it (the quotes
   as reprinted, not as the file reads now). If not, it sends you back once, naming the missing quote. Put the block in and stop again. A
   second failure is logged as ERROR and let through.
 - **Isolation.** The binding belongs to the session. Two sessions on two goals each see only their own; two on one goal both see it.

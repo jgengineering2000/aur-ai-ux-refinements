@@ -39,7 +39,7 @@ import time
 # json, re and glob cost about 30 ms to import (measured 2026-11-12), more than the rest of an unbound session's
 # hook call: they are loaded by heavy() only after the raw fast path (unbound_event) has had its say.
 json = re = glob = None
-PASTED = BULLET = SRC_PATH = SRC_TR = None
+PASTED = BULLET = FRAG = SRC_PATH = SRC_TR = None
 
 DELTA = 80000                      # tokens between reprints (owner, 2026-11-12: "80k token increments")
 MAX_INJECT = 9800                  # the platform moves an additionalContext over 10,000 characters to a file
@@ -63,13 +63,14 @@ exit 0 ok, 1 refused, 64 bad invocation
 
 
 def heavy():
-    global json, re, glob, PASTED, BULLET, SRC_PATH, SRC_TR
+    global json, re, glob, PASTED, BULLET, FRAG, SRC_PATH, SRC_TR
     import glob as _glob
     import json as _json
     import re as _re
     json, re, glob = _json, _re, _glob
     PASTED = re.compile(r"<pasted_content\b.*?</pasted_content>", re.S)
     BULLET = re.compile(r'^- "(.*)" \((.+), (\d{4}-\d\d-\d\d)\)\s*$', re.S)
+    FRAG = re.compile(r'"(.*?)" \(([^()]+?), (\d{4}-\d\d-\d\d)\)', re.S)
     SRC_PATH = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
     SRC_TR = re.compile(r"^transcript (?P<s>[0-9a-f-]{6,}) lines? (?P<a>\d+)(?:-(?P<b>\d+))?$")
 
@@ -395,6 +396,8 @@ def recover(path):
 
 # ---------------------------------------------------------------- GOAL.md
 WORDS_H, CHECKS_H, OURS_H = "## The owner's words", "## Checks", "## Ours"
+FULL_H = "## The owner's words, in full"      # optional, bullet form, checked, left out of the reprint
+LEFT_OUT = (CHECKS_H, FULL_H)
 
 
 def headings(text):
@@ -423,13 +426,31 @@ def sections(text):
     return out
 
 
-def words(text):
-    """([(quote, source, date)], [malformed bullet text]) of the owner's-words section"""
+def words(text, head=WORDS_H):
+    """([(quote, source, date)], [problem text]) of one owner's-words section: bullets, or (for the main section only) one
+    paragraph of `"<quote>" (<source>, <date>)` fragments. Mixed forms and text outside a fragment are problems."""
     ws, bad = [], []
     for h, body in sections(text):
-        if h != WORDS_H:
+        if h != head:
             continue
-        items, cur = [], None
+        lines = [ln for ln in body if ln.strip()]
+        if not lines:
+            continue
+        if not lines[0].startswith("- "):
+            if any(ln.startswith("- ") for ln in lines):
+                bad.append("mixed form (a paragraph and bullets in one section): " + next(ln for ln in lines if ln.startswith("- "))[:120])
+                continue
+            if head == FULL_H:
+                bad.append("malformed bullet (the full list takes bullets only): " + lines[0][:120])
+                continue
+            para = " ".join(ln.strip() for ln in lines)
+            for m in FRAG.finditer(para):
+                ws.append((m.group(1), m.group(2), m.group(3)))
+            stray = FRAG.sub(" ", para).strip()
+            if stray:
+                bad.append("stray text outside a fragment: " + stray[:120])
+            continue
+        items, cur, blank = [], None, False
         for ln in body:
             if ln.startswith("- "):
                 cur = [ln]
@@ -438,6 +459,8 @@ def words(text):
                 cur.append(ln.strip())
             elif not ln.strip():
                 cur = None
+            else:
+                bad.append("mixed form (text outside a bullet): " + ln.strip()[:120])
         for it in items:
             m = BULLET.match(" ".join(it))
             if m:
@@ -448,14 +471,14 @@ def words(text):
 
 
 def reprint_body(text):
-    """the goal file without its `## Checks` section (that section only, up to the next heading of level 1 or 2)"""
+    """the goal file without its `## Checks` and `## The owner's words, in full` sections (each up to the next heading of level 1 or 2)"""
     keep, skipping = [], False
     for ln, head in headings(text):
         if head:
             lv = len(ln) - len(ln.lstrip("#"))
             if skipping and lv <= 2:
                 skipping = False
-            if ln.rstrip() == CHECKS_H:
+            if ln.rstrip() in LEFT_OUT:
                 skipping = True
         if not skipping:
             keep.append(ln)
@@ -556,8 +579,15 @@ def check_goal(path):
             probs.append("missing section `{}`".format(want))
     if not heads or heads[-1] != OURS_H:
         probs.append("`{}` must be the last section".format(OURS_H))
+    if FULL_H in heads:
+        order = [h for h in heads if h in (WORDS_H, FULL_H, CHECKS_H)]
+        if order != [WORDS_H, FULL_H, CHECKS_H]:
+            probs.append("section order: `{}` goes after `{}` and before `{}`".format(FULL_H, WORDS_H, CHECKS_H))
     ws, bad = words(text)
-    probs += ["malformed bullet (want - \"<verbatim>\" (<source>, <YYYY-MM-DD>)): " + b for b in bad]
+    fw, fbad = words(text, FULL_H)
+    ws += fw
+    bad += fbad
+    probs += ["malformed bullet or fragment (want - \"<verbatim>\" (<source>, <YYYY-MM-DD>), or a paragraph of such fragments): " + b for b in bad]
     root = repo_root(os.path.dirname(os.path.abspath(path)))
     for q, src, _ in ws:
         t, why = source_text(src, root)
@@ -959,7 +989,7 @@ def main():
             log("ERROR", "-", "cli-check", "refused", goal=os.path.abspath(rest[0]), problems=len(probs), first=probs[0])
             return 1
         with open(rest[0], encoding="utf-8") as fh:
-            sys.stdout.write("ok: {} quotes verbatim in their sources\n".format(len(words(fh.read())[0])))
+            sys.stdout.write("ok: {} quotes verbatim in their sources\n".format(len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))))
         return 0
     if cmd == "prune" and not rest:
         sys.stdout.write("pruned {}\n".format(len(prune())))

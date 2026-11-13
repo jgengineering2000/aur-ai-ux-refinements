@@ -504,6 +504,75 @@ def main():
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
         check(r["rc"] == 1 and "10,000" in r["err"], "a reprint over the platform's additionalContext limit is refused", r)
 
+    # ---------------------------------------------------------------- paragraph form and the full-list section
+    def pgoal(f, name, words_body, full=None):
+        d = f.repo / name
+        d.mkdir(parents=True, exist_ok=True)
+        body = "# Goal: {}\n\n## The owner's words\n\n{}\n\n".format(name, words_body)
+        if full is not None:
+            body += "## The owner's words, in full\n\n{}\n\n".format(full)
+        body += "## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Ours\n\nour notes\n"
+        (d / "GOAL.md").write_text(body)
+        return str(d / "GOAL.md")
+    F1 = '"{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE1)
+    F2 = '"{}" (docs/src.md:2, 2026-11-13)'.format(QUOTE2)
+    BUL = '- "{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE1)
+    with fx() as d:
+        f = Fx(d)
+
+        def pchk(words_body, full=None):
+            return f.run(None, args=("check", pgoal(f, "p", words_body, full)), stdin="", via_claude=False)
+        r = pchk(F1 + " " + F2)
+        check(r["rc"] == 0 and "ok: 2" in r["out"], "a paragraph of fragments passes", r)
+        r = pchk(F1 + "\n" + F2.replace(" (", "\n(", 1))
+        check(r["rc"] == 0, "a paragraph wrapped over lines passes", r)
+        r = pchk('"Make the picture nearer to the original" (docs/src.md:2, 2026-11-12) ' + F2)
+        check(r["rc"] == 1 and "not verbatim" in r["err"] and "docs/src.md:2" in r["err"], "a paraphrased fragment in a paragraph is refused", r)
+        r = pchk(F1 + " and then some words of ours " + F2)
+        check(r["rc"] == 1 and "and then some words of ours" in r["err"], "stray paragraph text is refused, named", r)
+        r = pchk(F1 + " " + F2 + " trailing words")
+        check(r["rc"] == 1 and "trailing words" in r["err"], "stray text after the last fragment is refused, named", r)
+        r = pchk(F1 + "\n\n" + BUL)
+        check(r["rc"] == 1 and "mixed" in r["err"], "a paragraph followed by a bullet is refused as mixed", r)
+        r = pchk(BUL + "\n\n" + F2)
+        check(r["rc"] == 1 and "mixed" in r["err"], "a bullet followed by paragraph text is refused as mixed", r)
+        r = pchk(BUL)
+        check(r["rc"] == 0, "bullet form stays valid", r)
+        r = pchk(F1, full=BUL + "\n" + BUL.replace(QUOTE1, QUOTE2))
+        check(r["rc"] == 0 and "ok: 3" in r["out"], "the full-list section is checked and counted", r)
+        r = pchk(F1, full='- "Make the picture nearer to the original" (docs/src.md:2, 2026-11-12)')
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "a paraphrase in the full-list section is refused", r)
+        r = pchk(F1, full=F2)
+        check(r["rc"] == 1 and "malformed" in r["err"], "the full-list section takes bullet form only", r)
+        g = pgoal(f, "q", F1)
+        t = Path(g).read_text()
+        t = t.replace("## The owner's words\n", "## The owner's words, in full\n\n" + BUL + "\n\n## The owner's words\n", 1)
+        Path(g).write_text(t)
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "order" in r["err"], "the full-list section before the words is refused", r)
+    with fx() as d:
+        f = Fx(d)
+        FULLQ = "a full-list line the reprint must not carry"
+        with open(f.repo / "docs" / "src.md", "a") as fh:
+            fh.write("{}\n".format(FULLQ))
+        g = pgoal(f, "r", F1 + " " + F2, full='- "{}" (docs/src.md:4, 2026-11-12)'.format(FULLQ))
+        r = f.call("pr", "focus.py bind {}".format(g), tokens=20000)
+        ctx = ctx_of(r)
+        check(QUOTE1 in ctx and QUOTE2 in ctx and FULLQ not in ctx and "in full" not in ctx and "auditor card" not in ctx,
+              "the reprint carries the paragraph, not the full-list section nor Checks", ctx[:300])
+        check(r["rc"] == 0 and FULLQ not in ctx, "bind accepts the goal", r["out"][:100])
+        f.human("pr2", "go")
+        r = f.call("pr2", "focus.py bind {}".format(g), tokens=20000)
+        f.inject("pr2", ctx_of(r))
+        f.asst("pr2", tokens=21000, text="goal: " + QUOTE1)
+        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: " + QUOTE1))
+        out = json.loads(r["out"]) if r["out"] else {}
+        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and QUOTE1[:20] not in out.get("reason", ""),
+              "the read-back over a paragraph names the missing fragment", r["out"][:200])
+        f.asst("pr2", tokens=22000, text="goal: {} and {}".format(QUOTE1, QUOTE2))
+        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: {} and {}".format(QUOTE1, QUOTE2)))
+        check(r["out"] == "", "with every fragment in the reply the Stop is allowed (the full list is not owed)", r["out"][:200])
+
     # ---------------------------------------------------------------- queued owner messages (typed during a running turn)
     with fx() as d:
         f = Fx(d)
