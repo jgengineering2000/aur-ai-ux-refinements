@@ -531,6 +531,29 @@ def main():
         f.post("bo")
         n = deleg("bo") + shown(f.post("bo")) + shown(f.post("bo"))
         check(m == 1 and n == 0, "O13 a delegate's claim after an own boundary already observed reprints nothing", (m, n))
+        # O13: sigma costs nothing per call: a bound call that changes nothing writes no cache, and the rule still holds
+        # after a run of them (sigma is set where boundaries are accounted for: at a settle and at a bind or unbind)
+        f.inject("ns", ctx_of(f.bind("ns", g1, tokens=150000)))
+        f.asst("ns", tokens=150200, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.run(f.ev("Stop", "ns", stop_hook_active=False, last_assistant_message="ok"))   # the bind's own reprint, judged
+        cp = f.state / "aur" / "focus" / "ns"
+        st0 = os.stat(cp)
+        for t in (150500, 151000, 151500):
+            f.asst("ns", tokens=t)
+            f.post("ns")
+        f.run(f.ev("Stop", "ns", stop_hook_active=False, last_assistant_message="ok"))
+        f.run(f.ev("Stop", "ns", stop_hook_active=False, last_assistant_message="ok"))
+        st1 = os.stat(cp)
+        check((st1.st_ino, st1.st_mtime_ns) == (st0.st_ino, st0.st_mtime_ns),
+              "O13 bound calls that change nothing write no cache (sigma adds no per-call write)", (st0.st_mtime_ns, st1.st_mtime_ns))
+        f.append("ns", BOUNDARY)
+        n = shown(f.run(f.ev("SessionStart", "ns", source="compact")))
+        m = shown(f.post("ns")) + shown(f.post("ns"))
+        check(n == 0 and m == 1, "O13 after no-write calls, a boundary written before its SessionStart still reprints once", (n, m))
+        f.asst("ns", tokens=30000)
+        f.post("ns")
+        n = deleg("ns") + shown(f.post("ns"))
+        check(n == 0, "O13 and a later delegate's claim finds that consumed boundary behind sigma: nothing", n)
         # O10: the next own event after a compaction is a bind (its reprint is the one) or an unbind (none owed)
         f.bind("bd", g1, tokens=150000)
         n = own("bd")
