@@ -305,6 +305,17 @@ def main():
         r = f.run(f.ev("PostToolUse", "ag", tool_name="Bash", tool_input={"command": "python3 /x/focus.py bind " + g1}, agent_id="a1"))
         check(r["out"] == "" and f.cache("ag") is None, "an event that carries agent_id is ignored", r)
 
+    # ---------------------------------------------------------------- the event's own shape is logged (PROCESS 10)
+    with fx() as d:
+        f = Fx(d)
+        f.run(f.ev("SessionStart", "shp", source="compact", model="m", agent_type="x"))
+        ln = [l for l in f.log() if "event=hook-event" in l]
+        check(len(ln) == 1 and 'hook_event_name="SessionStart"' in ln[0] and 'source="compact"' in ln[0] and "transcript_path=" in ln[0], "a SessionStart logs its name, source and transcript_path", ln)
+        check(len(ln) == 1 and 'keys="agent_type,cwd,hook_event_name,model,session_id,source,transcript_path"' in ln[0], "and the payload's key names, sorted, never their values", ln)
+        f.run(f.ev("Stop", "shp", stop_hook_active=False, agent_id="a9"))
+        ln = [l for l in f.log() if "event=hook-event" in l and 'hook_event_name="Stop"' in l]
+        check(len(ln) == 1 and "agent_id" in ln[0], "an event that carries agent_id is logged with that key, then ignored", ln)
+
     # ---------------------------------------------------------------- cadence
     with fx() as d:
         f = Fx(d)

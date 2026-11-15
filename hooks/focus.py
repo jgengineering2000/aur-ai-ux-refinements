@@ -106,6 +106,41 @@ def unbound_event(raw):
         return False
 
 
+def top_keys(raw):
+    """the sorted top-level key names of a JSON object in raw bytes, by a scan that parses nothing and imports nothing"""
+    keys, depth, i, n = [], 0, 0, len(raw)
+    while i < n:
+        ch = raw[i:i + 1]
+        if ch == b'"':
+            j = i + 1
+            while j < n and raw[j:j + 1] != b'"':
+                j += 2 if raw[j:j + 1] == b"\\" else 1
+            if depth == 1:
+                k = j + 1
+                while k < n and raw[k:k + 1] in b" \t\r\n":
+                    k += 1
+                if raw[k:k + 1] == b":":
+                    keys.append(raw[i + 1:j].decode("ascii", "replace"))
+            i = j
+        elif ch in b"{[":
+            depth += 1
+        elif ch in b"}]":
+            depth -= 1
+        i += 1
+    return sorted(set(keys))
+
+
+def log_event_shape(raw):
+    """PROCESS 10: what the platform's payload states, so which field separates one session's event from another's is read
+    from the log and never remembered. Names and the three routing fields only, never other values. PostToolUse is not
+    logged (volume; it carries the tool's output, and the question is about SessionStart and Stop)."""
+    name = raw_field(raw, b"hook_event_name")
+    if name == "PostToolUse":
+        return
+    log("INFO", raw_field(raw, b"session_id"), "hook-event", "payload-shape", hook_event_name=name, source=raw_field(raw, b"source"),
+        transcript_path=raw_field(raw, b"transcript_path"), keys=",".join(top_keys(raw)))
+
+
 # ---------------------------------------------------------------- paths, log
 def state_root():
     return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "aur")
@@ -115,7 +150,7 @@ def log(level, session, event, rule, **kv):
     path = os.path.join(state_root(), "focus.log")
     line = "ts={} level={} session={} event={} rule={}".format(time.strftime("%Y-%m-%dT%H:%M:%S%z"), level, session or "-", event, rule)
     for k, v in kv.items():
-        line += " {}={}".format(k, json.dumps(str(v)) if v is not None else "-")
+        line += " {}={}".format(k, (json.dumps(str(v)) if json else '"{}"'.format(str(v).replace("\\", "\\\\").replace('"', '\\"'))) if v is not None else "-")
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
@@ -893,6 +928,10 @@ HANDLERS = {"PostToolUse": cmd_post_tool_use, "SessionStart": cmd_session_start,
 def hook_main():
     sid = None
     raw = sys.stdin.buffer.read()
+    try:
+        log_event_shape(raw)
+    except Exception as e:
+        sys.stderr.write("focus: WARNING event shape not logged: {}: {}\n".format(type(e).__name__, e))
     try:
         if unbound_event(raw):
             return 0
