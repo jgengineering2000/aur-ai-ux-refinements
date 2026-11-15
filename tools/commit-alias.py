@@ -25,10 +25,26 @@ rather than a second mechanism. The untracked filter-repo copy is read as well
 and reported as such, so a project that has not yet moved its map is warned
 instead of silently unresolvable.
 
-A DEAD id is one the map knows and `git cat-file -e` rejects; a live id is
-one the repository still holds. An id that is neither is not this tool's
-business and is left alone, which is what keeps `translate` from touching md5
-sums and other hex that merely looks like a commit.
+LIVENESS IS REACHABILITY, NOT PRESENCE. An id a map lists as old (its new id
+differs from it) is DEAD unless a local branch or tag reaches it. Presence of
+the object cannot decide: it is a side effect of how the rewrite was made.
+filter-repo expires reflogs and prunes, so the old object vanishes; plumbing
+(`commit-tree`, `update-ref`), a rebase, `filter-repo --no-gc` or a clone that
+still holds the objects leave them behind, kept reachable by reflogs for 90
+days, and an id that reads as live because its object survives is the exact
+id the rewrite meant to retire. The reachable set (`git rev-list --branches
+--tags`) is computed once per run, and only when a map-known old id is met, so
+an ordinary command pays nothing.
+
+A WITHDRAWN id is one a map row sends to 40 zeros: the rewrite removed it and
+named no successor. It is a state of its own, reported with the map that
+withdrew it and never with a live id to cite; a branch or tag that still
+reaches it makes it live, as for any old id.
+
+An id no map lists as old keeps the presence test: live if the repository
+holds it, otherwise not this tool's business and left alone, which is what
+keeps `translate` from touching md5 sums and other hex that merely looks like
+a commit.
 """
 from __future__ import annotations
 
@@ -77,6 +93,8 @@ class AliasMap:
     def __init__(self, repo: Path):
         self.repo = repo
         self.old2new: dict[str, str] = {}
+        self.withdrawn: dict[str, str] = {}   # old id -> file name of the map that withdrew it
+        self._reach: set[str] | None = None
         self.new2old: dict[str, list[str]] = {}
         self.sources: list[tuple[Path, bool]] = []   # (path, tracked)
         for p in sorted((repo / MAP_DIR).glob(MAP_GLOB)):
@@ -97,13 +115,17 @@ class AliasMap:
             while cur in self.old2new and cur not in seen:
                 seen.add(cur)
                 cur = self.old2new[cur]
-            self.old2new[old] = cur
+            if cur in self.withdrawn:      # its successor was withdrawn later
+                self.withdrawn[old] = self.withdrawn[cur]
+                del self.old2new[old]
+            else:
+                self.old2new[old] = cur
         self.new2old = {}
         for o, n in self.old2new.items():
             self.new2old.setdefault(n, []).append(o)
         # prefix index for short ids
         self.by_prefix: dict[str, set[str]] = {}
-        for full in list(self.old2new) + list(self.new2old):
+        for full in list(self.old2new) + list(self.withdrawn) + list(self.new2old):
             self.by_prefix.setdefault(full[:7], set()).add(full)
 
     def _load(self, path: Path, tracked: bool):
@@ -113,34 +135,73 @@ class AliasMap:
             if len(parts) != 2 or parts[0] == "old":
                 continue
             o, n = parts
-            if n == NULL or o == n:
-                continue           # deleted, or untouched by the rewrite
+            if o == n:
+                continue           # untouched by the rewrite
+            if n == NULL:
+                self.withdrawn[o] = path.name
+                continue
             if o in self.old2new and self.old2new[o] != n:
                 die(f"{path}: {o} maps to both {self.old2new[o]} and {n}")
             self.old2new[o] = n
             rows += 1
         self.sources.append((path, tracked))
 
+    def old_ids(self) -> set[str]:
+        return set(self.old2new) | set(self.withdrawn)
+
     def candidates(self, token: str) -> list[str]:
         return sorted(f for f in self.by_prefix.get(token[:7], ()) if f.startswith(token))
 
-    def is_live(self, token: str) -> bool:
+    def present(self, token: str) -> bool:
         r = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", f"{token}^{{commit}}"],
                            capture_output=True)
         return r.returncode == 0
 
+    def reachable(self) -> set[str]:
+        """Every commit a local branch or tag reaches; computed on first use."""
+        if self._reach is None:
+            self._reach = set(git(self.repo, "rev-list", "--branches", "--tags").split())
+        return self._reach
+
+    def reaches(self, full: str) -> bool:
+        """An object the repository no longer holds is reached by nothing, so
+        the (costly) reachable set is built only for an old id still present."""
+        return self.present(full) and full in self.reachable()
+
+    def old_candidates(self, token: str) -> list[str]:
+        return [c for c in self.candidates(token) if c in self.old2new or c in self.withdrawn]
+
+    def is_live(self, token: str) -> bool:
+        """Reachability for an id a map lists as old, presence for any other."""
+        olds = self.old_candidates(token)
+        if len(olds) == 1:
+            return self.reaches(olds[0])
+        return self.present(token)
+
+    def verdict(self, token: str) -> tuple[str, str] | None:
+        """("dead", live id) or ("withdrawn", map file) for an unreachable old id, else None."""
+        olds = self.old_candidates(token)
+        if len(olds) != 1 or self.reaches(olds[0]):
+            return None
+        o = olds[0]
+        if o in self.withdrawn:
+            return ("withdrawn", self.withdrawn[o])
+        return ("dead", self.old2new[o])
+
     def classify(self, token: str) -> dict | None:
         """None if the token is not a commit this map or repo knows about."""
-        live = self.is_live(token)
-        olds = [c for c in self.candidates(token) if c in self.old2new]
-        if live:
+        olds = self.old_candidates(token)
+        if len(olds) > 1:
+            return {"id": token, "state": "ambiguous", "full": olds}
+        v = self.verdict(token)
+        if v and v[0] == "withdrawn":
+            return {"id": token, "state": "withdrawn", "full": olds[0], "by": v[1]}
+        if v:
+            return {"id": token, "state": "dead", "full": olds[0], "now": v[1]}
+        if self.present(token):
             full = git(self.repo, "rev-parse", f"{token}^{{commit}}").strip()
             formerly = self.new2old.get(full, [])
             return {"id": token, "state": "live", "full": full, "formerly": formerly}
-        if len(olds) == 1:
-            return {"id": token, "state": "dead", "full": olds[0], "now": self.old2new[olds[0]]}
-        if len(olds) > 1:
-            return {"id": token, "state": "ambiguous", "full": olds}
         return None
 
     def subject(self, full: str) -> str:
@@ -165,6 +226,8 @@ def cmd_resolve(m: AliasMap, ids: list[str], as_json: bool) -> int:
             print(f"{c['id']}  live   formerly {f}   {m.subject(c['full'])}")
         elif c["state"] == "dead":
             print(f"{c['id']}  DEAD   now {c['now'][:7]}   {m.subject(c['now'])}")
+        elif c["state"] == "withdrawn":
+            print(f"{c['id']}  WITHDRAWN by {c['by']}")
         elif c["state"] == "ambiguous":
             print(f"{c['id']}  ambiguous among {', '.join(x[:12] for x in c['full'])}")
         else:
@@ -181,8 +244,11 @@ def is_map_path(path: str) -> bool:
 ALLOW = "alias-ok"   # a line carrying this token names a dead id ON PURPOSE
 
 
+WD = "withdrawn by "   # scan value prefix: the id has no live successor
+
+
 def scan_blob(m: AliasMap, text: str) -> dict[str, str]:
-    """token → live id, for every dead id in the text.
+    """token → live id (or `withdrawn by <map>`), for every dead id in the text.
 
     A dead id is sometimes the right thing to write: a directory NAMED by it
     (the frozen `build/compare/<old id>` arms), a map row, a sentence about the
@@ -192,9 +258,11 @@ def scan_blob(m: AliasMap, text: str) -> dict[str, str]:
     hits = {}
     kept = "\n".join(l for l in text.split("\n") if ALLOW not in l)
     for tok in set(HEX.findall(kept)):
-        olds = [c for c in m.candidates(tok) if c in m.old2new]
-        if len(olds) == 1 and not m.is_live(tok):
-            hits[tok] = m.old2new[olds[0]][:len(tok)]
+        v = m.verdict(tok)
+        if v and v[0] == "withdrawn":
+            hits[tok] = WD + v[1]
+        elif v:
+            hits[tok] = v[1][:len(tok)]
     return hits
 
 
@@ -218,7 +286,10 @@ def cmd_stale_staged(m: AliasMap) -> int:
                 report.setdefault(path, {}).update(hits)
     for f, hits in sorted(report.items()):
         for tok, new in sorted(hits.items()):
-            print(f"{f}: `{tok}` is a pre-rewrite id; the live id is {new}")
+            if new.startswith(WD):
+                print(f"{f}: `{tok}` was {new}; there is no live id to cite")
+            else:
+                print(f"{f}: `{tok}` is a pre-rewrite id; the live id is {new}")
     total = sum(len(v) for v in report.values())
     if total:
         print(f"\n{total} dead id(s) in added lines — translate with `commit-alias.py translate <path>`")
@@ -249,7 +320,7 @@ def cmd_stale(m: AliasMap, refs: list[str], as_json: bool) -> int:
         for k, hits in sorted(report.items()):
             print(k)
             for tok, new in sorted(hits.items()):
-                print(f"    {tok} -> {new}")
+                print(f"    {tok} {new}" if new.startswith(WD) else f"    {tok} -> {new}")
         print(f"\n{len(report)} file(s), {total} dead id(s)")
         for p, tracked in m.sources:
             if not tracked:
@@ -274,13 +345,17 @@ def cmd_translate(m: AliasMap, paths: list[str]) -> int:
         hits = scan_blob(m, text)
         if not hits:
             continue
+        for tok, v in sorted(hits.items()):
+            if v.startswith(WD):
+                print(f"{f}: `{tok}` {v} (no live id; left in place)")
+        live = {t: v for t, v in hits.items() if not v.startswith(WD)}
         new = "\n".join(
-            l if ALLOW in l else HEX.sub(lambda mo: hits.get(mo.group(0), mo.group(0)), l)
+            l if ALLOW in l else HEX.sub(lambda mo: live.get(mo.group(0), mo.group(0)), l)
             for l in text.split("\n"))
         if new != text:
             p.write_text(new)
             changed += 1
-            print(f"{f}: {len(hits)} id(s) translated")
+            print(f"{f}: {len(live)} id(s) translated")
     print(f"\n{changed} file(s) rewritten")
     return 0
 
@@ -288,7 +363,7 @@ def cmd_translate(m: AliasMap, paths: list[str]) -> int:
 def cmd_notes(m: AliasMap) -> int:
     added = kept = 0
     for new, olds in sorted(m.new2old.items()):
-        if not m.is_live(new):
+        if not m.present(new):
             continue
         existing = git(m.repo, "notes", "show", new, check=False)
         line = "formerly " + " ".join(olds) + " (history rewrite; see tools/history/)"
@@ -341,6 +416,9 @@ def cmd_hook() -> int:
             tag = f" [{root.name}]" if len(maps) > 1 else ""
             if c and c["state"] == "dead":
                 lines.append(f"{tok} is a PRE-REWRITE id{tag}; it is now {c['now'][:7]} — {m.subject(c['now'])}")
+                break
+            if c and c["state"] == "withdrawn":
+                lines.append(f"{tok} was WITHDRAWN by {c['by']}{tag}; it has no successor")
                 break
             if c and c["state"] == "ambiguous":
                 lines.append(f"{tok} is ambiguous{tag} among pre-rewrite ids {', '.join(x[:12] for x in c['full'])}")
