@@ -10,7 +10,7 @@ and checks the reprint reached the owner. Grammar of GOAL.md and the procedure: 
 HOOK MODE (no arguments; one hook JSON object on stdin; the event is hook_event_name). Events that carry agent_id are ignored.
   PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) reprints; any other call
                 reprints when the context has grown by DELTA tokens since the last reprint
-  SessionStart  prunes dead sessions' caches; source=compact reprints once; a missing cache is re-derived (resume)
+  SessionStart  prunes dead sessions' caches; source=compact only records a claim, confirmed by the session's own compact_boundary at its next PostToolUse or Stop, which reprints once; a missing cache is re-derived (resume)
   SessionEnd    deletes this session's cache
   Stop          if a reprint emitted since the last Stop judged one is not in the reply after it, blocks once naming the
                 missing quotes (read from the injected text); reads only the transcript after that reprint
@@ -739,6 +739,47 @@ def mark_owed(c, tp):
         c["owed_from"] = transcript_size(tp)
 
 
+def own_boundary(tp, off):
+    """the byte offset of the first system/compact_boundary record at or after byte `off` of the transcript, or None.
+    Only lines that name the marker are parsed, so a tool output that quotes it (escaped) is never mistaken for one."""
+    try:
+        with open(tp, "rb") as fh:
+            fh.seek(off)
+            data = fh.read()
+    except OSError as e:
+        log("ERROR", None, "claim", "transcript-unreadable", transcript_path=tp, err=str(e), route="claim kept; judged at the next event")
+        return None
+    pos = 0
+    for line in data.split(b"\n"):
+        if b'"compact_boundary"' in line:
+            o = parse(line)
+            if o and o.get("type") == "system" and o.get("subtype") == "compact_boundary":
+                return off + pos
+        pos += len(line) + 1
+    return None
+
+
+def settle_claim(sid, c, tp, event):
+    """A SessionStart(compact) is a claim, not a fact: the platform runs it for a delegate's compaction too, under this
+    session's id and transcript. The session's own compaction writes its compact_boundary here, after the hook returns and
+    before the session's next event; another context's never does. True when this event confirms the claim."""
+    off = c.get("claim_off")
+    if off is None:
+        return False
+    at = own_boundary(tp, off) if tp and os.path.isfile(tp) else None
+    c["claim_off"] = None
+    save_cache(sid, c)                               # the claim is spent whatever the caller does next (a no-op cadence returns unsaved)
+    if at is None:
+        log("INFO", sid, event, "unconfirmed-no-own-boundary", route="no-compact-boundary-in-own-transcript", claim_off=off, c_last=c.get("c_last"),
+            agent_type=c.pop("claim_agent_type", None))
+        return False
+    c.pop("claim_agent_type", None)
+    c["c_last"] = None
+    save_cache(sid, c)
+    log("INFO", sid, event, "reprint-after-compaction", route="confirmed-by-own-boundary", claim_off=off, boundary_at=at, goals=c["goals"])
+    return True
+
+
 def emit(event, text, sid):
     if len(text) > MAX_INJECT:
         log("ERROR", sid, event, "reprint-over-limit", chars=len(text), limit=MAX_INJECT,
@@ -777,6 +818,8 @@ def cmd_post_tool_use(d):
                 c["goals"], c["c_last"] = goals, ctx
                 out = reprint_text(goals, "bound this session", sid)
                 log("INFO", sid, "bind", "reprint", goals=goals, context=ctx)
+        elif c["goals"] and settle_claim(sid, c, tp, "post-tool-use"):
+            out = reprint_text(c["goals"], "after a compaction", sid)
         elif c["goals"]:
             last = c.get("c_last")
             if ctx is None:
@@ -819,10 +862,12 @@ def cmd_session_start(d):
             log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, owed_from=owed, pid=pid, tau=tau)
         c["pid"], c["tau"] = pid, tau
         if src == "compact" and c["goals"]:
-            out = reprint_text(c["goals"], "after a compaction", sid)
-            c["c_last"] = None
-            mark_owed(c, tp)
-            log("INFO", sid, "session-start", "reprint-after-compaction", goals=c["goals"], owed_from=c["owed_from"])
+            if c.get("claim_off") is None:           # two claims before one boundary are one claim: the oldest stands
+                c["claim_off"] = transcript_size(tp) or 0
+            if d.get("agent_type"):
+                c["claim_agent_type"] = d.get("agent_type")
+            log("INFO", sid, "session-start", "compaction-claimed", claim_off=c["claim_off"], agent_type=d.get("agent_type"),
+                route="nothing emitted and c_last kept; the session's next own event looks for its own compact_boundary from this offset")
         save_cache(sid, c)
     if out:
         emit("SessionStart", out, sid)
@@ -897,6 +942,17 @@ def cmd_stop(d):
     if not sid or not tp or not os.path.isfile(tp):
         return
     c = ensure_cache(sid, tp)
+    if c["goals"] and c.get("claim_off") is not None and not d.get("stop_hook_active"):
+        with Lock(sid):
+            c = load_cache(sid) or c
+            confirmed = settle_claim(sid, c, tp, "stop")
+            save_cache(sid, c)
+        if confirmed:
+            # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint
+            text = reprint_text(c["goals"], "after a compaction", sid)
+            sys.stdout.write(json.dumps({"decision": "block", "reason": "FOCUS: this session was compacted and no tool ran since, so "
+                                         "the goal is reprinted here. Put each block verbatim in your reply, before your decisions, ending with its link line.\n\n" + text}))
+            return
     off = c.get("owed_from")
     if off is None:
         if c["goals"]:

@@ -353,9 +353,16 @@ def main():
         f = Fx(d)
         g1 = f.goal("one")
         f.bind("sk", g1, tokens=150000)
-        r = f.run(f.ev("SessionStart", "sk", source="compact"))
-        check(paths_in(ctx_of(r)) == [g1] and "compaction" in ctx_of(r), "SessionStart(compact) reprints the goal once, saying why", r["out"][:150])
-        check(r["out"].count('"hookEventName": "SessionStart"') == 1, "the compaction reprint names its event")
+        BOUNDARY = {"type": "system", "subtype": "compact_boundary"}
+        r = f.run(f.ev("SessionStart", "sk", source="compact", agent_type="x"))
+        check(r["out"] == "" and cg(f, "sk", "c_last") == 150000, "SessionStart(compact) is a claim: it emits nothing and leaves c_last alone", r["out"][:150])
+        check(cg(f, "sk", "claim_off") is not None, "it records the transcript offset it claims from", f.cache("sk"))
+        f.append("sk", BOUNDARY)                                    # the session's own compaction finishes writing its boundary
+        r = f.post("sk")
+        check(paths_in(ctx_of(r)) == [g1] and "compaction" in ctx_of(r), "the next own PostToolUse sees the boundary and reprints once, saying why", r["out"][:150])
+        check(r["out"].count('"hookEventName": "PostToolUse"') == 1, "through the PostToolUse emit path")
+        check(any('route="confirmed-by-own-boundary"' in l for l in f.log()) and cg(f, "sk", "claim_off") is None, "logged as confirmed, the claim cleared")
+        check(ctx_of(f.post("sk")) == "", "and not again on the next call")
         f.asst("sk", tokens=20000)
         check(ctx_of(f.post("sk")) == "", "the next tool call after a compaction does not reprint")
         check(cg(f, "sk", "c_last") == 20000, "it seeds c_last from the shrunken context", f.cache("sk"))
@@ -365,6 +372,36 @@ def main():
         check(paths_in(ctx_of(f.post("sk"))) == [g1], "+81k after the seed reprints")
         r = f.run(f.ev("SessionStart", "unb", source="compact"))
         check(ctx_of(r) == "", "a compaction in an unbound session prints nothing")
+
+        # a claim with no boundary (another context's compaction under this session id): nothing, c_last unchanged
+        f.bind("ff", g1, tokens=150000)
+        f.run(f.ev("SessionStart", "ff", source="compact", agent_type="deleg"))
+        f.asst("ff", tokens=151000)
+        r = f.post("ff")
+        check(ctx_of(r) == "" and cg(f, "ff", "c_last") == 150000 and cg(f, "ff", "claim_off") is None, "a claim with no own boundary reprints nothing and leaves c_last", f.cache("ff"))
+        ln = [l for l in f.log() if 'route="no-compact-boundary-in-own-transcript"' in l]
+        check(len(ln) == 1 and 'agent_type="deleg"' in ln[0], "logged at INFO with the route and the payload's agent_type", ln)
+        # two claims, one boundary: one reprint
+        f.bind("tw", g1, tokens=150000)
+        f.run(f.ev("SessionStart", "tw", source="compact"))
+        f.run(f.ev("SessionStart", "tw", source="compact"))
+        f.append("tw", {"type": "system", "subtype": "compact_boundary"})
+        n = sum(paths_in(ctx_of(f.post("tw"))) == [g1] for _ in range(3))
+        check(n == 1, "two claims and one boundary reprint once", n)
+        # a boundary quoted inside a tool output is not a boundary
+        f.bind("qt", g1, tokens=150000)
+        f.run(f.ev("SessionStart", "qt", source="compact"))
+        f.result("qt", f.asst("qt", tokens=151000), out='{"type":"system","subtype":"compact_boundary"}')
+        check(ctx_of(f.post("qt")) == "", "a quoted boundary inside a tool result does not confirm a claim")
+        # a compaction then a stop with no tool call: the Stop path reprints, once
+        f.bind("st", g1, tokens=150000)
+        f.run(f.ev("SessionStart", "st", source="compact"))
+        f.append("st", {"type": "system", "subtype": "compact_boundary"})
+        r = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
+        out = json.loads(r["out"]) if r["out"] else {}
+        check(out.get("decision") == "block" and g1 in out.get("reason", ""), "a compaction then a stop with no tool: the Stop path sends back once with the reprint", r["out"][:200])
+        r = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
+        check('"block"' not in r["out"] or g1 not in r["out"], "and the claim is spent: no second send-back", r["out"][:100])
 
     # ---------------------------------------------------------------- an owed reprint the transcript never held is never let through silently
     with fx() as d:
@@ -461,19 +498,17 @@ def main():
         f.bind("mc", g, tokens=150000)
         f.asst("mc", tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
         f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="ok"))
+        r = f.run(f.ev("SessionStart", "mc", source="compact"))
         f.append("mc", {"type": "system", "subtype": "compact_boundary"},
                  {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "summary"}},
                  {"type": "user", "isMeta": True, "message": {"role": "user", "content": "<local-command-caveat>c</local-command-caveat>"}},
                  {"type": "user", "message": {"role": "user", "content": "<command-name>/compact</command-name>"}},
                  {"type": "user", "message": {"role": "user", "content": "<local-command-stdout>s</local-command-stdout>"}})
-        r = f.run(f.ev("SessionStart", "mc", source="compact"))
-        f.append("mc", {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [ctx_of(r)], "hookName": "SessionStart:compact", "hookEvent": "SessionStart"}},
-                 {"type": "queue-operation"}, {"type": "queue-operation"})
         f.human("mc", "next question after the compaction")
         f.asst("mc", tokens=20000, text="an answer without the goal")
         r = f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="an answer without the goal"))
         out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block", "a manual /compact's reprint, injected before the owner's next prompt, is read back at that turn's Stop", r["out"][:200])
+        check(out.get("decision") == "block" and g in out.get("reason", ""), "a manual /compact is confirmed by its own boundary at the next Stop, which sends back once with the reprint", r["out"][:200])
 
     # REVIEW.md finding 6: the read-back asks for the quotes as reprinted, not as the goal file reads at Stop time
     with fx() as d:
