@@ -198,6 +198,24 @@ class Rewritten(unittest.TestCase):
         self.add_rows((l7 + "e" * 33, self.A), (l7 + "f" * 33, NULL))
         self.assert_live_and_untouched(l7)
 
+    # cost: a token no map knows must not cost a git subprocess
+    def test_l_unknown_hex_costs_no_subprocess(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("commit_alias_under_test", TOOL)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        m = mod.AliasMap(self.repo)
+        text = "\n".join(f"{i:032x}" for i in range(0x1000000, 0x1000000 + 50))
+        calls = []
+        real = mod.subprocess.run
+        mod.subprocess.run = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
+        try:
+            hits = mod.scan_blob(m, text)
+        finally:
+            mod.subprocess.run = real
+        self.assertEqual(hits, {})
+        self.assertEqual(len(calls), 0, f"{len(calls)} git calls for 50 unknown tokens")
+
 
 if __name__ == "__main__":
     unittest.main()

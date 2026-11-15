@@ -197,7 +197,7 @@ class AliasMap:
         full = self.resolve_full(token)
         if full:
             if full in self.old2new or full in self.withdrawn:
-                if self.reaches(full):
+                if full in self.reachable():
                     return {"state": "live", "full": full}
                 return self._gone(full)
             return {"state": "live", "full": full}
@@ -212,6 +212,8 @@ class AliasMap:
 
     def verdict(self, token: str) -> tuple[str, str] | None:
         """("dead", live id) or ("withdrawn", map file), else None."""
+        if not self.old_candidates(token):
+            return None   # a token resolving to an old id F prefixes F, so F would be a candidate
         j = self.judge(token)
         if j and j["state"] == "withdrawn":
             return ("withdrawn", j["by"])
