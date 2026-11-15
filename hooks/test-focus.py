@@ -366,6 +366,19 @@ def main():
         r = f.run(f.ev("SessionStart", "unb", source="compact"))
         check(ctx_of(r) == "", "a compaction in an unbound session prints nothing")
 
+    # ---------------------------------------------------------------- an owed reprint the transcript never held is never let through silently
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("one")
+        f.bind("lt", g1, tokens=150000)
+        f.run(f.ev("SessionStart", "lt", source="compact"))        # the reprint is owed; the transcript never receives it
+        f.asst("lt", tokens=20000, text="a reply")
+        r = f.run(f.ev("Stop", "lt", stop_hook_active=False, last_assistant_message="a reply"))
+        ln = [l for l in f.log() if "rule=allow-no-reprint-in-transcript" in l]
+        check(r["out"] == "", "the stop is let through (the send-back-once rule is unchanged)", r["out"][:100])
+        check(len(ln) == 1 and "level=WARNING" in ln[0] and "route=" in ln[0] and "owed_from=" in ln[0] and "transcript_path=" in ln[0],
+              "an owed reprint the transcript never held is logged at WARNING with the route and the transcript", ln)
+
     # ---------------------------------------------------------------- owed (the Stop hook)
     def owed_fixture(f, sid, g, reply, injected=True, last=None):
         f.human(sid, "please do the thing")

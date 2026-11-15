@@ -909,7 +909,14 @@ def cmd_stop(d):
         return
     owed, n, nread = owed_since(tp, off, d.get("last_assistant_message"))
     if not owed:
-        log("INFO", sid, "stop", "allow-reprint-carried" if n else "allow-no-reprint-in-transcript", reprints=n, owed_from=off, bytes_read=nread)
+        if n:
+            log("INFO", sid, "stop", "allow-reprint-carried", reprints=n, owed_from=off, bytes_read=nread)
+        else:
+            # a reprint was owed (SessionStart or cadence marked it) and this transcript holds none from that offset: the platform put
+            # it in another context (another transcript's compaction run under this session id) or the injection never landed.
+            # The stop is let through, as before, but never silently.
+            log("WARNING", sid, "stop", "allow-no-reprint-in-transcript", reprints=0, owed_from=off, bytes_read=nread, transcript_path=tp,
+                route="the reprint owed from this offset was not injected into this transcript; it went to another context or never landed, so there is nothing here to send back for")
         judged(sid, off)
         return
     desc = "; ".join("{} lacks {}".format(g, " | ".join(repr(m[:70]) for m in miss[:3]) + (" (+{} more)".format(len(miss) - 3) if len(miss) > 3 else "")) for g, miss in owed)
