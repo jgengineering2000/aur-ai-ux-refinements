@@ -372,6 +372,7 @@ def main():
     #   O8 own SS, b, SessionStart(resume), PostToolUse "rs"   O9 delegate SS, a boundary quoted in a tool result "qt"
     #   O5b the reply to O5's send-back, judged at the next Stop (a miss is ERROR, never a second block) "sr", "sq"
     #   O10 own SS, b, then a bind or an unbind as the next event "bd", "ub"   O11 manual /compact then Stop: "mc" below
+    #   O12 own SS, b, the claim judged while T is unreadable (kept, WARNING), then a readable event "ur"
     # Every O-case was run against the hook before the claim design (it reprinted at SS and reset c_last there) and fails
     # on it: a reprint at a claim, c_last reset, or two reprints for one boundary. O5b and O10 also fail on the first claim
     # design (the send-back's reply was never judged; a bind or unbind left the claim to reprint again).
@@ -492,7 +493,22 @@ def main():
         n += shown(f.post("qt"))
         check(n == 0 and cg(f, "qt", "c_last") == 150000, "O9 a quoted boundary inside a tool result confirms nothing", (n, f.cache("qt")))
 
-        # O10: the next own event after a compaction is a bind (its reprint is the one) or an unbind (none owed)
+        # O12: the own transcript cannot be read when the claim is judged: the claim is kept (never silently spent) and
+        # the next own event that can read it settles it
+        f.bind("ur", g1, tokens=150000)
+        own("ur")
+        k = len(f.log())
+        os.chmod(f.tpath("ur"), 0)
+        try:
+            r = f.run(f.ev("Stop", "ur", stop_hook_active=False, last_assistant_message="a"))
+        finally:
+            os.chmod(f.tpath("ur"), 0o600)
+        ln = [l for l in f.log()[k:] if "payload-shape" not in l]
+        check(cg(f, "ur", "claim_off") is not None, "O12 an unreadable own transcript keeps the claim", f.cache("ur"))
+        check(any("level=WARNING " in l and "rule=claim-kept-transcript-unreadable " in l and str(f.tpath("ur")) in l and "Permission" in l for l in ln),
+              "O12 logged at WARNING with the path and the error", [l[40:220] for l in ln])
+        n = shown(f.post("ur")) + shown(f.post("ur"))
+        check(n == 1, "O12 the next own event that reads the transcript reprints once", n)
         f.bind("bd", g1, tokens=150000)
         n = own("bd")
         r = f.bind("bd", g1, tokens=40000)
