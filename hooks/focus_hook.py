@@ -768,8 +768,10 @@ def settle_claim(sid, c, tp, event):
     off = c.get("claim_off")
     if off is None:
         return False
+    seen = c.get("seen_off")                         # |T| at this session's previous own event: every boundary after it is its own
+    start = min(seen, off) if isinstance(seen, int) else off
     try:
-        at = own_boundary(tp, off) if tp and os.path.isfile(tp) else None
+        at = own_boundary(tp, start) if tp and os.path.isfile(tp) else None
     except OSError as e:
         log("WARNING", sid, event, "claim-kept-transcript-unreadable", transcript_path=tp, err=str(e), claim_off=off,
             route="the claim cannot be judged, so it is kept and the next own event that can read the transcript settles it")
@@ -777,13 +779,13 @@ def settle_claim(sid, c, tp, event):
     c["claim_off"] = None
     save_cache(sid, c)                               # the claim is spent whatever the caller does next (a no-op cadence returns unsaved)
     if at is None:
-        log("INFO", sid, event, "unconfirmed-no-own-boundary", route="no-compact-boundary-in-own-transcript", claim_off=off, c_last=c.get("c_last"),
+        log("INFO", sid, event, "unconfirmed-no-own-boundary", route="no-compact-boundary-in-own-transcript", claim_off=off, searched_from=start, c_last=c.get("c_last"),
             agent_type=c.pop("claim_agent_type", None))
         return False
     c.pop("claim_agent_type", None)
     c["c_last"] = None
     save_cache(sid, c)
-    log("INFO", sid, event, "reprint-after-compaction", route="confirmed-by-own-boundary", claim_off=off, boundary_at=at, goals=c["goals"])
+    log("INFO", sid, event, "reprint-after-compaction", route="confirmed-by-own-boundary", claim_off=off, searched_from=start, boundary_at=at, goals=c["goals"])
     return True
 
 
@@ -836,8 +838,7 @@ def cmd_post_tool_use(d):
             last = c.get("c_last")
             if ctx is None:
                 log("INFO", sid, "cadence", "no-context-tokens-in-transcript", transcript=tp, c_last=last)
-                return
-            if last is None:
+            elif last is None:
                 c["c_last"] = ctx
                 log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
             elif ctx - last >= DELTA:
@@ -847,12 +848,11 @@ def cmd_post_tool_use(d):
             elif ctx < last:
                 log("INFO", sid, "reseed", "context-shrank-without-compaction", context=ctx, c_last=last)
                 c["c_last"] = ctx
-            else:
-                return
         else:
             return
         if out:
             mark_owed(c, tp)
+        c["seen_off"] = transcript_size(tp)          # sigma: where the next claim's boundary search starts
         save_cache(sid, c)
     if out:
         emit("PostToolUse", out, sid)
@@ -986,10 +986,13 @@ def cmd_stop(d):
     if not sid or not tp or not os.path.isfile(tp):
         return
     c = ensure_cache(sid, tp)
-    if c["goals"] and c.get("claim_off") is not None and not d.get("stop_hook_active"):
+    confirmed = False
+    if c["goals"]:
         with Lock(sid):
             c = load_cache(sid) or c
-            confirmed = settle_claim(sid, c, tp, "stop")
+            if c.get("claim_off") is not None and not d.get("stop_hook_active"):
+                confirmed = settle_claim(sid, c, tp, "stop")
+            c["seen_off"] = transcript_size(tp)      # sigma: where the next claim's boundary search starts
             save_cache(sid, c)
         if confirmed:
             # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint.

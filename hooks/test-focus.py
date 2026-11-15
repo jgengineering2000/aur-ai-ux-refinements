@@ -359,9 +359,10 @@ def main():
     #   E         S's own next event: PostToolUse, or Stop with stop_hook_active false
     # State kappa (the claim, an offset or none), c_last (the context at the last reprint, or none).
     #   SS(off):  kappa := kappa if kappa is set else off; nothing emitted; c_last unchanged
-    #   E:        if kappa is set: B := {beta in T : beta >= kappa}; kappa := none;
+    #   E:        if kappa is set: B := {beta in T : beta >= min(sigma, kappa)} (Round 4, below); kappa := none;
     #             B nonempty -> c_last := none and E carries one reprint (PostToolUse: the context; Stop: sent back once)
     #             B empty    -> nothing emitted, c_last unchanged, logged INFO with the route
+    #   every own E (and bind, unbind): sigma := |T| after it is handled
     #   bind / unbind: kappa := none (the bind's own reprint is the one the context needs; an unbound session owes none)
     # Invariant: between two of S's own events, one or more own compactions give exactly one reprint, at the later event;
     # compactions of other contexts alone give none and leave c_last as it was. Event orders, and the case for each:
@@ -373,6 +374,12 @@ def main():
     #   O5b the reply to O5's send-back, judged at the next Stop (a miss is ERROR, never a second block) "sr", "sq"
     #   O10 own SS, b, then a bind or an unbind as the next event "bd", "ub"   O11 manual /compact then Stop: "mc" below
     #   O12 own SS, b, the claim judged while T is unreadable (kept, WARNING), then a readable event "ur"
+    #   O13 own b written BEFORE its SS (beta < off: the order is a realization window, not a guarantee), PostToolUse "bb";
+    #       and a delegate SS after an own boundary an earlier own event already observed: nothing "bo"
+    # Round 4: sigma, the length of T at S's previous own event (recorded at every own PostToolUse and Stop), is where the
+    # search starts: B := {beta in T : beta >= min(sigma, kappa)} (kappa alone when sigma is unknown). Every boundary
+    # in T belongs to S (a delegate writes its own to its own transcript), and every one before sigma was in T at an own
+    # event already, so B holds exactly S's compactions since its last own event, whichever side of SS they were written.
     # Every O-case was run against the hook before the claim design (it reprinted at SS and reset c_last there) and fails
     # on it: a reprint at a claim, c_last reset, or two reprints for one boundary. O5b and O10 also fail on the first claim
     # design (the send-back's reply was never judged; a bind or unbind left the claim to reprint again).
@@ -509,6 +516,22 @@ def main():
               "O12 logged at WARNING with the path and the error", [l[40:220] for l in ln])
         n = shown(f.post("ur")) + shown(f.post("ur"))
         check(n == 1, "O12 the next own event that reads the transcript reprints once", n)
+        # O13: the boundary is written before SessionStart runs
+        f.bind("bb", g1, tokens=150000)
+        f.post("bb")
+        f.append("bb", BOUNDARY)
+        n = shown(f.run(f.ev("SessionStart", "bb", source="compact")))
+        m = shown(f.post("bb")) + shown(f.post("bb"))
+        check(n == 0 and m == 1, "O13 a boundary written before its SessionStart still confirms the claim: one reprint", (n, m, f.cache("bb")))
+        # an own boundary already observed by an own event is never re-counted for a later delegate's claim
+        f.bind("bo", g1, tokens=150000)
+        own("bo")
+        m = shown(f.post("bo"))
+        f.asst("bo", tokens=30000)
+        f.post("bo")
+        n = deleg("bo") + shown(f.post("bo")) + shown(f.post("bo"))
+        check(m == 1 and n == 0, "O13 a delegate's claim after an own boundary already observed reprints nothing", (m, n))
+        # O10: the next own event after a compaction is a bind (its reprint is the one) or an unbind (none owed)
         f.bind("bd", g1, tokens=150000)
         n = own("bd")
         r = f.bind("bd", g1, tokens=40000)
