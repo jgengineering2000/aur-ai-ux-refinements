@@ -171,38 +171,63 @@ class AliasMap:
     def old_candidates(self, token: str) -> list[str]:
         return [c for c in self.candidates(token) if c in self.old2new or c in self.withdrawn]
 
-    def is_live(self, token: str) -> bool:
-        """Reachability for an id a map lists as old, presence for any other."""
+    def resolve_full(self, token: str) -> str | None:
+        """The unique commit git resolves the token to, or None."""
+        r = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--verify", "--quiet",
+                            f"{token}^{{commit}}"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+    def _gone(self, old: str) -> dict:
+        if old in self.withdrawn:
+            return {"state": "withdrawn", "full": old, "by": self.withdrawn[old]}
+        return {"state": "dead", "full": old, "now": self.old2new[old]}
+
+    def judge(self, token: str) -> dict | None:
+        """The one decision, git first and the map second.
+
+        1. git resolves the token to a commit no map lists as old: live.
+        2. it resolves to one a map lists as old: live if a branch or tag
+           reaches it, else dead (successor named) or withdrawn.
+        3. it resolves to nothing: exactly one map-listed old id matching, with
+           its object absent, is dead or withdrawn; one matching with its
+           object present means the token also names another object, so it is
+           ambiguous and nothing is flagged (`quiet`); several matching are
+           ambiguous; none matching is not this tool's business (None).
+        """
+        full = self.resolve_full(token)
+        if full:
+            if full in self.old2new or full in self.withdrawn:
+                if self.reaches(full):
+                    return {"state": "live", "full": full}
+                return self._gone(full)
+            return {"state": "live", "full": full}
         olds = self.old_candidates(token)
-        if len(olds) == 1:
-            return self.reaches(olds[0])
-        return self.present(token)
+        if not olds:
+            return None
+        if len(olds) > 1:
+            return {"state": "ambiguous", "full": olds}
+        if self.present(olds[0]):
+            return {"state": "ambiguous", "full": olds, "quiet": True}
+        return self._gone(olds[0])
 
     def verdict(self, token: str) -> tuple[str, str] | None:
-        """("dead", live id) or ("withdrawn", map file) for an unreachable old id, else None."""
-        olds = self.old_candidates(token)
-        if len(olds) != 1 or self.reaches(olds[0]):
-            return None
-        o = olds[0]
-        if o in self.withdrawn:
-            return ("withdrawn", self.withdrawn[o])
-        return ("dead", self.old2new[o])
+        """("dead", live id) or ("withdrawn", map file), else None."""
+        j = self.judge(token)
+        if j and j["state"] == "withdrawn":
+            return ("withdrawn", j["by"])
+        if j and j["state"] == "dead":
+            return ("dead", j["now"])
+        return None
 
     def classify(self, token: str) -> dict | None:
         """None if the token is not a commit this map or repo knows about."""
-        olds = self.old_candidates(token)
-        if len(olds) > 1:
-            return {"id": token, "state": "ambiguous", "full": olds}
-        v = self.verdict(token)
-        if v and v[0] == "withdrawn":
-            return {"id": token, "state": "withdrawn", "full": olds[0], "by": v[1]}
-        if v:
-            return {"id": token, "state": "dead", "full": olds[0], "now": v[1]}
-        if self.present(token):
-            full = git(self.repo, "rev-parse", f"{token}^{{commit}}").strip()
-            formerly = self.new2old.get(full, [])
-            return {"id": token, "state": "live", "full": full, "formerly": formerly}
-        return None
+        j = self.judge(token)
+        if j is None:
+            return None
+        j["id"] = token
+        if j["state"] == "live":
+            j["formerly"] = self.new2old.get(j["full"], [])
+        return j
 
     def subject(self, full: str) -> str:
         return git(self.repo, "log", "-1", "--format=%s", full, check=False).strip()
@@ -420,7 +445,7 @@ def cmd_hook() -> int:
             if c and c["state"] == "withdrawn":
                 lines.append(f"{tok} was WITHDRAWN by {c['by']}{tag}; it has no successor")
                 break
-            if c and c["state"] == "ambiguous":
+            if c and c["state"] == "ambiguous" and not c.get("quiet"):
                 lines.append(f"{tok} is ambiguous{tag} among pre-rewrite ids {', '.join(x[:12] for x in c['full'])}")
                 break
     if lines:

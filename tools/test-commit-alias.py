@@ -164,6 +164,40 @@ class Rewritten(unittest.TestCase):
         git(self.repo, "branch", "keep", self.C)
         self.assertEqual(self.hook(f"git show {self.C[:7]}"), "")
 
+    # j, j2, k: a live commit named by a short id that also prefixes absent map ids
+    def add_rows(self, *rows):
+        with open(self.repo / "tools" / "history" / MAPNAME, "a") as f:
+            for o, n in rows:
+                f.write(f"{o} {n}\n")
+
+    def assert_live_and_untouched(self, l7):
+        rc, out, _ = tool(self.repo, "resolve", l7)
+        self.assertRegex(out, r"\blive\b")
+        self.assertNotIn("DEAD", out)
+        self.assertNotIn("WITHDRAWN", out)
+        text = f"see {l7}\n"
+        self.stage("n.md", text)
+        rc, out, _ = tool(self.repo, "stale", "--staged")
+        self.assertEqual(rc, 0, out)
+        tool(self.repo, "translate")
+        self.assertEqual((self.repo / "n.md").read_text(), text)
+        self.assertEqual(self.hook(f"git show {l7}"), "")
+
+    def test_j_live_short_id_sharing_a_prefix_with_an_absent_old_id(self):
+        l7 = self.C2[:7]
+        self.add_rows((l7 + "f" * 33, self.A))
+        self.assert_live_and_untouched(l7)
+
+    def test_j2_the_same_with_a_withdrawn_absent_old_id(self):
+        l7 = self.C2[:7]
+        self.add_rows((l7 + "f" * 33, NULL))
+        self.assert_live_and_untouched(l7)
+
+    def test_k_two_absent_old_ids_sharing_the_prefix(self):
+        l7 = self.C2[:7]
+        self.add_rows((l7 + "e" * 33, self.A), (l7 + "f" * 33, NULL))
+        self.assert_live_and_untouched(l7)
+
 
 if __name__ == "__main__":
     unittest.main()
