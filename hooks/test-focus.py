@@ -349,59 +349,161 @@ def main():
         check(ctx_of(f.post("sc")) == "" and cg(f, "sc") == [], "after unbind the session reprints nothing")
 
     # ---------------------------------------------------------------- compaction
+    # The design in symbols. S is the bound session, T its transcript (append-only bytes, |T| its length now). A_i are
+    # the contexts the platform runs under S's session id (delegates). Recorded shape: A_i's PostToolUse and Stop carry
+    # agent_id (dropped at the door); A_i's SessionStart(compact) does not, and it names S's session id and S's T.
+    #   SS(off)   a SessionStart with source=compact while |T| = off: from S or from some A_i, indistinguishable here
+    #   b(beta)   a record {type: system, subtype: compact_boundary} as its own line of T at byte beta. S's own
+    #             compaction writes one after its SS returns and before S's next event (beta > off); an A_i writes none
+    #             to T (it writes its boundary to its own transcript)
+    #   E         S's own next event: PostToolUse, or Stop with stop_hook_active false
+    # State kappa (the claim, an offset or none), c_last (the context at the last reprint, or none).
+    #   SS(off):  kappa := kappa if kappa is set else off; nothing emitted; c_last unchanged
+    #   E:        if kappa is set: B := {beta in T : beta >= kappa}; kappa := none;
+    #             B nonempty -> c_last := none and E carries one reprint (PostToolUse: the context; Stop: sent back once)
+    #             B empty    -> nothing emitted, c_last unchanged, logged INFO with the route
+    #   bind / unbind: kappa := none (the bind's own reprint is the one the context needs; an unbound session owes none)
+    # Invariant: between two of S's own events, one or more own compactions give exactly one reprint, at the later event;
+    # compactions of other contexts alone give none and leave c_last as it was. Event orders, and the case for each:
+    #   O1 own SS, b, PostToolUse                  "sk"   O2 delegate SS, PostToolUse             "dg"
+    #   O3 delegate SS, own SS, b, PostToolUse      "do"   O4 own SS, b, delegate SS, PostToolUse  "od"
+    #   O5 own SS, b, Stop with no tool between     "st"   O6 delegate SS, Stop with no tool        "ds"
+    #   O7 own SS, b, own SS, b (second compaction before confirmation), PostToolUse                "tw"
+    #   O8 own SS, b, SessionStart(resume), PostToolUse "rs"   O9 delegate SS, a boundary quoted in a tool result "qt"
+    #   O5b the reply to O5's send-back, judged at the next Stop (a miss is ERROR, never a second block) "sr", "sq"
+    #   O10 own SS, b, then a bind or an unbind as the next event "bd", "ub"   O11 manual /compact then Stop: "mc" below
+    # Every O-case was run against the hook before the claim design (it reprinted at SS and reset c_last there) and fails
+    # on it: a reprint at a claim, c_last reset, or two reprints for one boundary. O5b and O10 also fail on the first claim
+    # design (the send-back's reply was never judged; a bind or unbind left the claim to reprint again).
     with fx() as d:
         f = Fx(d)
         g1 = f.goal("one")
-        f.bind("sk", g1, tokens=150000)
         BOUNDARY = {"type": "system", "subtype": "compact_boundary"}
-        r = f.run(f.ev("SessionStart", "sk", source="compact", agent_type="x"))
-        check(r["out"] == "" and cg(f, "sk", "c_last") == 150000, "SessionStart(compact) is a claim: it emits nothing and leaves c_last alone", r["out"][:150])
-        check(cg(f, "sk", "claim_off") is not None, "it records the transcript offset it claims from", f.cache("sk"))
-        f.append("sk", BOUNDARY)                                    # the session's own compaction finishes writing its boundary
-        r = f.post("sk")
-        check(paths_in(ctx_of(r)) == [g1] and "compaction" in ctx_of(r), "the next own PostToolUse sees the boundary and reprints once, saying why", r["out"][:150])
-        check(r["out"].count('"hookEventName": "PostToolUse"') == 1, "through the PostToolUse emit path")
-        check(any('route="confirmed-by-own-boundary"' in l for l in f.log()) and cg(f, "sk", "claim_off") is None, "logged as confirmed, the claim cleared")
-        check(ctx_of(f.post("sk")) == "", "and not again on the next call")
+
+        def shown(r):
+            """1 when a hook result carries a compaction reprint of g1 (as context, or as a Stop sent back with it)"""
+            t = ctx_of(r)
+            if not t and r["out"]:
+                try:
+                    o = json.loads(r["out"])
+                    t = o.get("reason", "") if o.get("decision") == "block" else ""
+                except ValueError:
+                    t = ""
+            return 1 if g1 in t and "compaction" in t else 0
+
+        def own(sid):                       # S's own compaction: SS, then the boundary it writes before its next event
+            r = f.run(f.ev("SessionStart", sid, source="compact"))
+            f.append(sid, BOUNDARY)
+            return shown(r)
+
+        def deleg(sid):                     # another context's compaction under S's id: SS only (recorded: agent_type set)
+            return shown(f.run(f.ev("SessionStart", sid, source="compact", agent_type="worker")))
+
+        # O1
+        f.bind("sk", g1, tokens=150000)
+        n = own("sk")
+        check(n == 0, "O1 SessionStart(compact) emits nothing: it cannot tell its own compaction from a delegate's", n)
+        m = shown(f.post("sk")) + shown(f.post("sk"))
+        check(n + m == 1 and m == 1, "O1 own compaction: exactly one reprint, at the next own PostToolUse", (n, m))
+        check(any('route="confirmed-by-own-boundary"' in l for l in f.log()), "O1 logged as confirmed by the session's own boundary")
         f.asst("sk", tokens=20000)
-        check(ctx_of(f.post("sk")) == "", "the next tool call after a compaction does not reprint")
-        check(cg(f, "sk", "c_last") == 20000, "it seeds c_last from the shrunken context", f.cache("sk"))
+        check(ctx_of(f.post("sk")) == "" and cg(f, "sk", "c_last") == 20000, "O1 c_last is reset and seeds from the shrunken context", f.cache("sk"))
         f.asst("sk", tokens=99000)
-        check(ctx_of(f.post("sk")) == "", "and the cadence counts from there")
+        check(ctx_of(f.post("sk")) == "", "O1 and the cadence counts from there")
         f.asst("sk", tokens=101000)
-        check(paths_in(ctx_of(f.post("sk"))) == [g1], "+81k after the seed reprints")
+        check(paths_in(ctx_of(f.post("sk"))) == [g1], "O1 +81k after the seed reprints")
         r = f.run(f.ev("SessionStart", "unb", source="compact"))
         check(ctx_of(r) == "", "a compaction in an unbound session prints nothing")
 
-        # a claim with no boundary (another context's compaction under this session id): nothing, c_last unchanged
-        f.bind("ff", g1, tokens=150000)
-        f.run(f.ev("SessionStart", "ff", source="compact", agent_type="deleg"))
-        f.asst("ff", tokens=151000)
-        r = f.post("ff")
-        check(ctx_of(r) == "" and cg(f, "ff", "c_last") == 150000 and cg(f, "ff", "claim_off") is None, "a claim with no own boundary reprints nothing and leaves c_last", f.cache("ff"))
-        ln = [l for l in f.log() if 'route="no-compact-boundary-in-own-transcript"' in l]
-        check(len(ln) == 1 and 'agent_type="deleg"' in ln[0], "logged at INFO with the route and the payload's agent_type", ln)
-        # two claims, one boundary: one reprint
-        f.bind("tw", g1, tokens=150000)
-        f.run(f.ev("SessionStart", "tw", source="compact"))
-        f.run(f.ev("SessionStart", "tw", source="compact"))
-        f.append("tw", {"type": "system", "subtype": "compact_boundary"})
-        n = sum(paths_in(ctx_of(f.post("tw"))) == [g1] for _ in range(3))
-        check(n == 1, "two claims and one boundary reprint once", n)
-        # a boundary quoted inside a tool output is not a boundary
-        f.bind("qt", g1, tokens=150000)
-        f.run(f.ev("SessionStart", "qt", source="compact"))
-        f.result("qt", f.asst("qt", tokens=151000), out='{"type":"system","subtype":"compact_boundary"}')
-        check(ctx_of(f.post("qt")) == "", "a quoted boundary inside a tool result does not confirm a claim")
-        # a compaction then a stop with no tool call: the Stop path reprints, once
+        # O2: the field symptom; the cadence must keep counting from the supervisor's own c_last
+        f.bind("dg", g1, tokens=150000)
+        n = deleg("dg")
+        f.asst("dg", tokens=151000)
+        n += shown(f.post("dg"))
+        check(n == 0, "O2 a delegate's compaction reprints nothing", n)
+        check(cg(f, "dg", "c_last") == 150000, "O2 and leaves c_last where the supervisor's own reprint set it", f.cache("dg"))
+        ln = [l for l in f.log() if 'route="no-compact-boundary-in-own-transcript"' in l and "session=dg " in l]
+        check(len(ln) == 1 and 'agent_type="worker"' in ln[0], "O2 logged at INFO with the route and the payload's agent_type", ln)
+        f.asst("dg", tokens=230500)
+        check(paths_in(ctx_of(f.post("dg"))) == [g1], "O2 the cadence fires at +80k from the supervisor's c_last, not from a reseed", f.cache("dg"))
+
+        # O3, O4: interleaved, one boundary, one reprint
+        for sid, first, second in (("do", deleg, own), ("od", own, deleg)):
+            f.bind(sid, g1, tokens=150000)
+            n = first(sid) + second(sid)
+            n += sum(shown(f.post(sid)) for _ in range(3))
+            check(n == 1, "{} delegate and own compactions interleaved ({} first): one reprint".format(
+                "O3" if sid == "do" else "O4", first.__name__), n)
+
+        # O5: no tool between the compaction and the stop
         f.bind("st", g1, tokens=150000)
-        f.run(f.ev("SessionStart", "st", source="compact"))
-        f.append("st", {"type": "system", "subtype": "compact_boundary"})
-        r = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
-        out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and g1 in out.get("reason", ""), "a compaction then a stop with no tool: the Stop path sends back once with the reprint", r["out"][:200])
-        r = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
-        check('"block"' not in r["out"] or g1 not in r["out"], "and the claim is spent: no second send-back", r["out"][:100])
+        n = own("st")
+        r1 = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
+        r2 = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
+        check(shown(r1) == 1, "O5 a compaction then a stop with no tool: the Stop sends back with the reprint", r1["out"][:200])
+        check(n == 0 and shown(r1) + shown(r2) == 1, "O5 exactly once over the compaction and two stops, and from the Stop", (n, r2["out"][:100]))
+        # O5b: the reply to that send-back is read back like any reprint; the send-back-once rule holds, so a miss is ERROR, never silent
+        for sid, reply, rule, level in (("sr", "a reply without the goal", "owed-after-block-allowed", "ERROR"),
+                                        ("sq", "{} and {}".format(QUOTE1, QUOTE2), "allow-reprint-carried", "INFO")):
+            f.inject(sid, ctx_of(f.bind(sid, g1, tokens=150000)))
+            f.asst(sid, tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+            f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="ok"))      # the bind's own reprint, judged
+            own(sid)
+            r = f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="a"))
+            check(shown(r) == 1, "O5b the compaction's Stop sends back with the reprint", r["out"][:120])
+            f.asst(sid, tokens=20000, text=reply)
+            k = len(f.log())
+            r = f.run(f.ev("Stop", sid, stop_hook_active=True, last_assistant_message=reply))
+            ln = [l for l in f.log()[k:] if "payload-shape" not in l]
+            check('"block"' not in r["out"] and any("level={} ".format(level) in l and "rule={} ".format(rule) in l for l in ln),
+                  "O5b the reply after a compaction's Stop send-back is read back: {} at {}".format(rule, level), [l[40:200] for l in ln])
+
+        # O6: a delegate's compaction then the supervisor's stop: nothing owed, nothing lost
+        f.inject("ds", ctx_of(f.bind("ds", g1, tokens=150000)))
+        f.asst("ds", tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.run(f.ev("Stop", "ds", stop_hook_active=False, last_assistant_message="ok"))   # the bind's own reprint, judged
+        k = len(f.log())
+        n = deleg("ds")
+        f.asst("ds", tokens=152000, text="an answer")
+        r = f.run(f.ev("Stop", "ds", stop_hook_active=False, last_assistant_message="an answer"))
+        check(n + shown(r) == 0 and '"block"' not in r["out"], "O6 a delegate's compaction then a stop: no reprint, no send-back", r["out"][:150])
+        check(cg(f, "ds", "c_last") == 150000, "O6 and c_last is unchanged", f.cache("ds"))  # no PostToolUse ran, so only a reset moves it
+        check(not any("allow-no-reprint-in-transcript" in l for l in f.log()[k:]), "O6 and no reprint is owed, so none is let through unread",
+              [l[40:200] for l in f.log()[k:] if "payload-shape" not in l])
+
+        # O7: a second own compaction before the first is confirmed
+        f.bind("tw", g1, tokens=150000)
+        n = own("tw") + own("tw")
+        n += sum(shown(f.post("tw")) for _ in range(3))
+        check(n == 1, "O7 two own compactions before one own event: one reprint", n)
+
+        # O8: a resume between the compaction and the next own event
+        f.bind("rs", g1, tokens=150000)
+        n = own("rs")
+        n += shown(f.run(f.ev("SessionStart", "rs", source="resume")))
+        check(n == 0, "O8 neither the compaction nor the resume emits", n)
+        m = shown(f.post("rs")) + shown(f.post("rs"))
+        check(n == 0 and m == 1, "O8 the resumed session's next own event carries the reprint once", (n, m))
+
+        # O9: a boundary quoted (escaped) inside a tool result is not a boundary
+        f.bind("qt", g1, tokens=150000)
+        n = deleg("qt")
+        f.result("qt", f.asst("qt", tokens=151000), out='{"type":"system","subtype":"compact_boundary"}')
+        n += shown(f.post("qt"))
+        check(n == 0 and cg(f, "qt", "c_last") == 150000, "O9 a quoted boundary inside a tool result confirms nothing", (n, f.cache("qt")))
+
+        # O10: the next own event after a compaction is a bind (its reprint is the one) or an unbind (none owed)
+        f.bind("bd", g1, tokens=150000)
+        n = own("bd")
+        r = f.bind("bd", g1, tokens=40000)
+        n += shown(f.post("bd")) + shown(f.post("bd"))
+        check(paths_in(ctx_of(r)) == [g1] and n == 0, "O10 a bind as the next event reprints once and the compaction adds none", n)
+        f.bind("ub", g1, tokens=150000)
+        n = own("ub")
+        f.call("ub", "focus.py unbind", tokens=40000)
+        r = f.bind("ub", g1, tokens=50000)
+        n += shown(f.post("ub")) + shown(f.post("ub"))
+        check(paths_in(ctx_of(r)) == [g1] and n == 0, "O10 an unbind then a later bind: the old compaction owes nothing", n)
 
     # ---------------------------------------------------------------- an owed reprint the transcript never held is never let through silently
     with fx() as d:

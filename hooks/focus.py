@@ -8,12 +8,17 @@ WHY. A supervisor under load drifts off the goal. The goal is a GOAL.md; this to
 and checks the reprint reached the owner. Grammar of GOAL.md and the procedure: the `focus` skill.
 
 HOOK MODE (no arguments; one hook JSON object on stdin; the event is hook_event_name). Events that carry agent_id are ignored.
-  PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) reprints; any other call
-                reprints when the context has grown by DELTA tokens since the last reprint
-  SessionStart  prunes dead sessions' caches; source=compact only records a claim, confirmed by the session's own compact_boundary at its next PostToolUse or Stop, which reprints once; a missing cache is re-derived (resume)
+  PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) reprints, and spends a pending
+                compaction claim; any other call confirms a pending claim (one reprint) or reprints when the context has
+                grown by DELTA tokens since the last reprint
+  SessionStart  prunes dead sessions' caches; source=compact only records a claim (a delegate's compaction runs it too, under
+                this session's id and transcript, without agent_id), confirmed by the session's own compact_boundary at its
+                next PostToolUse or Stop, which reprints once; a missing cache is re-derived (resume)
   SessionEnd    deletes this session's cache
   Stop          if a reprint emitted since the last Stop judged one is not in the reply after it, blocks once naming the
-                missing quotes (read from the injected text); reads only the transcript after that reprint
+                missing quotes (read from the injected text); reads only the transcript after that reprint. A confirmed
+                claim with no tool since is sent back once with the reprint, and the reply to it is judged at the next
+                Stop (ERROR if the quotes are missing; never a second block)
 The reprint is additionalContext carrying one instruction: put the block verbatim in the reply. (A hook's systemMessage
 does not show in the VS Code panel: measured 2026-11-12.)
 
@@ -804,6 +809,11 @@ def cmd_post_tool_use(d):
         c = load_cache(sid) or {"pid": None, "tau": None, "goals": [], "c_last": None}
         if binding is not None:
             kind, paths = binding
+            if c.get("claim_off") is not None:      # a bind's reprint is the one the context needs; an unbound session owes none
+                log("INFO", sid, kind, "compaction-claim-spent", claim_off=c["claim_off"], agent_type=c.get("claim_agent_type"),
+                    route="the {} is this session's next own event, so the pending compaction claim is settled by it, not by a reprint".format(kind))
+                c["claim_off"] = None
+                c.pop("claim_agent_type", None)
             if kind == "unbind":
                 c["goals"], c["c_last"], c["owed_from"] = [], None, None
                 log("INFO", sid, "unbind", "explicit")
@@ -937,6 +947,38 @@ def judged(sid, off):
             save_cache(sid, c)
 
 
+def judge_stop_owed(sid, c, tp, d):
+    """the reply to a compaction's Stop send-back (a reprint carried in the block reason, so never injected into the
+    transcript as context): every fragment sent must be in the main-thread text written since, or in last_assistant_message.
+    Never a second block (send-back-once): a miss is ERROR with the route, a carry INFO."""
+    so = c.get("stop_owed") or {}
+    texts = []
+    try:
+        with open(tp, "rb") as fh:
+            fh.seek(so.get("off") or 0)
+            for line in fh.read().split(b"\n"):
+                if b'"type":"assistant"' in line and b'"text"' in line:
+                    o = parse(line)
+                    if o and o.get("type") == "assistant" and not o.get("isSidechain"):
+                        texts.append(all_text(o))
+    except OSError as e:
+        log("ERROR", sid, "stop", "stop-owed-transcript-unreadable", transcript_path=tp, err=str(e), route="judged on last_assistant_message alone")
+    nt = norm("\n".join(texts) + "\n" + (d.get("last_assistant_message") or ""))
+    owed = [(g, [f for f in frags if f not in nt]) for g, frags in (so.get("goals") or [])]
+    owed = [(g, m) for g, m in owed if m]
+    if owed:
+        desc = "; ".join("{} lacks {}".format(g, " | ".join(repr(m[:70]) for m in miss[:3])) for g, miss in owed)
+        log("ERROR", sid, "stop", "owed-after-block-allowed", owed=desc, stop_owed_from=so.get("off"),
+            route="the compaction reprint sent back at the last Stop is not in the reply; send-back-once, so the stop is let through")
+    else:
+        log("INFO", sid, "stop", "allow-reprint-carried", reprints=len(so.get("goals") or []), stop_owed_from=so.get("off"), route="compaction-stop-send-back")
+    with Lock(sid):
+        c2 = load_cache(sid)
+        if c2 is not None and c2.get("stop_owed") == so:
+            c2.pop("stop_owed", None)
+            save_cache(sid, c2)
+
+
 def cmd_stop(d):
     sid, tp = d.get("session_id"), d.get("transcript_path")
     if not sid or not tp or not os.path.isfile(tp):
@@ -948,11 +990,19 @@ def cmd_stop(d):
             confirmed = settle_claim(sid, c, tp, "stop")
             save_cache(sid, c)
         if confirmed:
-            # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint
+            # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint.
+            # The send-back is the one send-back; its reply is judged at the next Stop from the fragments sent (stop_owed).
             text = reprint_text(c["goals"], "after a compaction", sid)
+            with Lock(sid):
+                c = load_cache(sid) or c
+                c["stop_owed"] = {"off": transcript_size(tp), "goals": injected_goals(text)}
+                save_cache(sid, c)
             sys.stdout.write(json.dumps({"decision": "block", "reason": "FOCUS: this session was compacted and no tool ran since, so "
                                          "the goal is reprinted here. Put each block verbatim in your reply, before your decisions, ending with its link line.\n\n" + text}))
             return
+    if c.get("stop_owed"):
+        judge_stop_owed(sid, c, tp, d)
+        c = load_cache(sid) or c
     off = c.get("owed_from")
     if off is None:
         if c["goals"]:

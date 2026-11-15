@@ -59,9 +59,13 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 
 ## What happens after the bind
 
-- **Reprint.** On the bind, on SessionStart after a compaction, and each time the context has grown 80,000 tokens since the last reprint, the hook
-  sends the model the goal text with one instruction: put it verbatim in this turn's reply, before your decisions, ending with the goal's absolute
-  path as a link. Do exactly that.
+- **Reprint.** On the bind, after each of this session's own compactions, and each time the context has grown 80,000 tokens since the last
+  reprint, the hook sends the model the goal text with one instruction: put it verbatim in this turn's reply, before your decisions, ending
+  with the goal's absolute path as a link. Do exactly that.
+- **After a compaction.** SessionStart(compact) also runs when a delegate compacts, under the supervisor's session id, so it only records a
+  claim. The reprint arrives at this session's next tool call (as context) or, if no tool runs first, at the next stop (sent back once with
+  the reprint), and only when the session's own transcript holds a compaction boundary after the claim. A delegate's compaction reprints
+  nothing and leaves the 80k cadence counting from the supervisor's own last reprint. A bind or unbind as the next event settles the claim.
 - **Read-back.** When you stop, the Stop hook checks that every fragment (or bullet quote) of each reprint since the last Stop is in your reply after it (the quotes
   as reprinted, not as the file reads now). If not, it sends you back once, naming the missing quote. Put the block in and stop again. A
   second failure is logged as ERROR and let through.
