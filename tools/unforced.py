@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """unforced.py -- the one deletion routine: delete the way `rm -r` without `-f` does, never more.
 
-A path that is write-protected is PRESERVED: a file without the owner write bit, a directory without it
-(whole and undescended), any target whose parent directory lacks it, and every directory that therefore
-still holds something, are kept and reported (`kept: write-protected (preserved)`). No `-f`, no chmod, no
+Protection is judged the way the filesystem does: only a directory refuses an unlink. A directory without the
+owner write bit is PRESERVED (whole and undescended), as is any target whose parent directory lacks it, and
+every directory that therefore still holds something; they are kept and reported. A read-only FILE in a writable
+directory (git's own 0444 object files) is removed: it is not the owner's mark (`chmod -R a-w` on the directory, P21). The reason text is `kept: write-protected (preserved)`.
+No `-f`, no chmod, no
 ignore-errors. Every other OSError is reported with its path and cause, never swallowed or retried with force.
 
 Every call that is not a dry run appends to one persistent receipt log: a BEFORE line (when, pid, argv, the
@@ -229,9 +231,6 @@ def _walk(path: os.PathLike, dry_run: bool,
                 if why:
                     r.vetoed.append((rel(p), why, allocated_bytes(st)))
                     return False
-            if unwritable(st):
-                r.kept.append((rel(p), PROTECTED))
-                return False
             key = (st.st_dev, st.st_ino)
             size = 0 if key in seen_inodes else allocated_bytes(st)
             seen_inodes.add(key)

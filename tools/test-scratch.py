@@ -1067,5 +1067,65 @@ class DeadRowsAreDischarged(Base):
         self.assertIn('ORPHAN (on disk, unnamed): scratch/locked', out)
 
 
+class ProtectionIsTheFilesystemsJudgement(Base):
+    """Protected means the filesystem refuses the unlink: the containing directory is unwritable (P21's mark)."""
+
+    def _unrestore(self, root):
+        def fix():
+            for dp, dns, fns in os.walk(root):
+                os.chmod(dp, stat.S_IRWXU)
+        self.addCleanup(fix)
+
+    def test_a_git_clone_with_read_only_objects_in_writable_directories_is_removed(self):
+        src = os.path.join(self.tmp.name, 'src')
+        os.makedirs(src)
+        subprocess.run(['git', '-C', src, 'init', '-q'], check=True)
+        for c in (['config', 'user.name', 't'], ['config', 'user.email', 't']):
+            subprocess.run(['git', '-C', src] + c, check=True)
+        open(os.path.join(src, 'f'), 'w').write('x')
+        subprocess.run(['git', '-C', src, 'add', 'f'], check=True)
+        subprocess.run(['git', '-C', src, 'commit', '-q', '-m', 'm'], check=True)
+        clone = os.path.join(self.tmp.name, 'clone')
+        subprocess.run(['git', 'clone', '-q', src, clone], check=True)
+        ro = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(clone, '.git', 'objects')) for f in fs
+              if not os.stat(os.path.join(dp, f)).st_mode & stat.S_IWUSR]
+        self.assertTrue(ro, 'the clone must hold read-only object files')
+        r = U.remove_unforced(clone)
+        self.assertFalse(os.path.exists(clone), r.kept)
+        self.assertEqual(r.kept, [])
+        self.assertTrue(r.gone)
+
+    def test_a_tree_made_unwritable_is_kept_whole_and_reported(self):
+        t = os.path.join(self.tmp.name, 'prot')
+        os.makedirs(os.path.join(t, 'sub'))
+        open(os.path.join(t, 'sub', 'f'), 'w').write('x')
+        open(os.path.join(t, 'g'), 'w').write('y')
+        for dp, dns, fns in os.walk(t, topdown=False):
+            for n in fns:
+                os.chmod(os.path.join(dp, n), 0o444)
+            os.chmod(dp, 0o555)
+        self._unrestore(t)
+        r = U.remove_unforced(t)
+        self.assertTrue(os.path.exists(os.path.join(t, 'sub', 'f')))
+        self.assertTrue(os.path.exists(os.path.join(t, 'g')))
+        self.assertFalse(r.gone)
+        self.assertTrue(r.kept)
+        self.assertTrue(all(why.startswith(U.PROTECTED) for _, why in r.kept))
+
+    def test_a_read_only_file_inside_an_unwritable_directory_is_kept(self):
+        t = os.path.join(self.tmp.name, 'mixed')
+        os.makedirs(os.path.join(t, 'locked'))
+        open(os.path.join(t, 'locked', 'f'), 'w').write('x')
+        open(os.path.join(t, 'free'), 'w').write('y')
+        os.chmod(os.path.join(t, 'locked', 'f'), 0o444)
+        os.chmod(os.path.join(t, 'locked'), 0o555)
+        self._unrestore(t)
+        r = U.remove_unforced(t)
+        self.assertTrue(os.path.exists(os.path.join(t, 'locked', 'f')))
+        self.assertFalse(os.path.exists(os.path.join(t, 'free')))
+        self.assertFalse(r.gone)
+        self.assertIn('locked', [p for p, _ in r.kept])
+
+
 if __name__ == '__main__':
     unittest.main()
