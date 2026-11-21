@@ -745,7 +745,12 @@ memory, spec, commit message, comment and tool fixture carries the corrected
 text. A quote's source stays cited, and a tool that checks a quote against its
 source accepts the correction rather than demanding the slip. Where a slip
 could be read two ways, ask which was meant; never record it uncorrected to
-avoid asking.
+avoid asking. **The corrections are a delegate's, made through the tool**
+(owner 2026-11-21): "Spelling and grammar corrections should be handled by
+Sonnet in a delegate using Python tools to clean up the entire codebase and
+documentation and design" — code comments, docs and design alike. The
+supervisor never corrects by hand: it briefs, rules on what could be read two
+ways, and verifies.
 
 ## AI-Authored Documents
 
