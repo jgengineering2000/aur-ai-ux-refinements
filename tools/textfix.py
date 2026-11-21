@@ -669,6 +669,14 @@ def is_mention(line, col, word, sug):
     return False
 
 
+def code_part(ln):
+    """A code line without its comment: a token that occurs only in a comment is prose, not a name in code."""
+    st = ln.lstrip()
+    if st.startswith(('//', '#', '*', '/*', '<!--', ';')):
+        return ''
+    return re.split(r'\s(?://|#)\s', ln, maxsplit=1)[0]
+
+
 def resolve_code_mentions(repo, out, pending):
     """pending: {(file, line, col): token}. Marks the rows whose token occurs in a tracked code file as mentions."""
     want = set(pending.values())
@@ -682,7 +690,7 @@ def resolve_code_mentions(repo, out, pending):
             continue
         try:
             with open(os.path.join(repo, name), encoding='utf-8', errors='replace') as f:
-                text = f.read().lower()
+                text = '\n'.join(code_part(ln) for ln in f.read().lower().split('\n'))
         except OSError:
             continue
         for w in want - found:

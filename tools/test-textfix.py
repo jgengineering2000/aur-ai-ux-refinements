@@ -290,10 +290,10 @@ class Apply(unittest.TestCase):
                 'mode (default colour-enhance = x)\n'          # a mode value with a hyphen
                 'a colour-wise reader\n'                     # a prose compound, not in code
                 'a plain colour sentence\n')                  # a use
-        repo = spell(self.t.name + '/m', {'a.md': text, 'b.rs': 'const M: &str = "colour-enhance";\n'})
+        repo = spell(self.t.name + '/m', {'a.md': text, 'b.rs': '// a colour-wise comment is prose\nconst M: &str = "colour-enhance";\n'})
         tsv = os.path.join(self.t.name, 'm.tsv')
         self.assertEqual(run('scan', '--repo', repo, '--tsv', tsv).returncode, 0)
-        rows = {int(ln.split('\t')[2]): ln.split('\t')[4] for ln in open(tsv) if not ln.startswith('#')}
+        rows = {int(ln.split('\t')[2]): ln.split('\t')[4] for ln in open(tsv) if not ln.startswith('#') and ln.split('\t')[1] == 'a.md'}
         self.assertEqual(rows, {1: 'mention', 2: 'mention', 3: 'mention', 4: 'mention', 5: 'spell', 6: 'spell'})
         dec = self.decided(tsv, 'fix')
         r = run('apply', '--repo', repo, dec)
