@@ -435,7 +435,7 @@ def recover(path):
 
 
 # ---------------------------------------------------------------- GOAL.md
-WORDS_H, CHECKS_H, OURS_H = "## The owner's words", "## Checks", "## Ours"
+WORDS_H, CHECKS_H, NOTES_H = "## The owner's words", "## Checks", "## Working notes"
 FULL_H = "## The owner's words, in full"      # optional, bullet form, checked, left out of the reprint
 LEFT_OUT = (CHECKS_H, FULL_H)
 
@@ -750,8 +750,8 @@ def check_goal_full(path):
     for want in (WORDS_H, CHECKS_H):
         if want not in heads:
             probs.append("missing section `{}`".format(want))
-    if not heads or heads[-1] != OURS_H:
-        probs.append("`{}` must be the last section".format(OURS_H))
+    if not heads or heads[-1] != NOTES_H:
+        probs.append("`{}` must be the last section".format(NOTES_H))
     if FULL_H in heads:
         order = [h for h in heads if h in (WORDS_H, FULL_H, CHECKS_H)]
         if order != [WORDS_H, FULL_H, CHECKS_H]:

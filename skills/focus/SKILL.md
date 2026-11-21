@@ -26,9 +26,9 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 
 <names the auditor's card: briefs/AUDITOR.md; goal-gate reads this section, the reprint leaves it out>
 
-## Ours
+## Working notes
 
-<our commentary: criteria, model, plan. Last section.>
+<drafted text: criteria, model, plan; a status line first: proposed, or approved by the owner on a date. Last section.>
 ```
 
 - `## The owner's words` is ONE paragraph of fragments, each `"<verbatim>" (<source>, <date>)`, separated by spaces, or (older form, still valid)
@@ -52,7 +52,8 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
    compact summaries, peer hand-backs or pasted blocks) under `--- line <N>` headers; those N are the transcript line numbers a source cites.
 2. Select the high-level lines: the goal, the criteria, the rulings. Copy the few that name the drift points verbatim into the `## The owner's words`
    paragraph, each with its source and date; put the complete list in `## The owner's words, in full`.
-   Put your reading of them under `## Ours` only.
+   Put drafted text (criteria, model, plan) under `## Working notes` only, with its status line. The section is labeled by status, never by
+   author, because the vision is the owner's and the AI is the tool that realizes it.
 3. `~/.claude/focus.py check <path>`. It refuses a paraphrase, a wrong line, a missing source and a missing or misordered section, naming the
    fragment and source. Fix the file, never the check.
 4. `~/.claude/focus.py bind <path>`. It refuses a path that is not an existing GOAL.md; otherwise it prints `focus: bind <N>` and one

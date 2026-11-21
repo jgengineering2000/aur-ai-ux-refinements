@@ -754,6 +754,17 @@ ways, and verifies. **Spelling is American English everywhere** (owner
 2026-11-21), the owner's quotes included; a proper name or a published title
 keeps its own spelling.
 
+**The vision is the owner's; the AI is the tool that realizes it** (owner
+2026-11-21): "As far as documentation is concerned, AI is not "ours". The
+vision is 100% mine but the AI is my partner in realizing that vision - the
+tool without which none of this would be possible."
+
+No document credits an AI as an author: not "ours", not "the session's", not
+"the supervisor's". Text an AI drafted is labeled by its status (verbatim or
+drafted; proposed, or approved by the owner on a date), so a draft never
+passes as the owner's ruling; the label stays and only its basis changes.
+The section that holds such text is named **Working notes**.
+
 ## AI-Authored Documents
 
 Planning/audit/status docs the assistant generates follow the same anti-drift

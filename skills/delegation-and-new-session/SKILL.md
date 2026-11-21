@@ -115,7 +115,7 @@ A supervisor under load drifts off the owner's goal, and a rule it must remember
 without being remembered. For any project with a long-running goal:
 
 - **The goal file (`GOAL.md`).** The owner's own words, each quote with its raw source (file and line, or transcript and line) and its
-  date, taken from the raw message and never from a summary. Our commentary sits in a last section, marked as ours. Nothing else.
+  date, taken from the raw message and never from a summary. Drafted text sits in a last section, Working notes, labeled by status (proposed, or approved by the owner on a date). Nothing else.
   The `focus` skill (`skills/focus/SKILL.md`) writes it, checks every quote against its source, binds it to a session, reprints it
   in the reply every 80k tokens of context and after a compaction, and reads the reply back (hook `hooks/focus.py`).
 - **The checks at every worker start.** The brief check (the brief states its class, site and kind, its predicted result with a time,

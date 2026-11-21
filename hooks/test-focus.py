@@ -58,7 +58,7 @@ class Fx:
         body = "# Goal: {}\n\n## The owner's words\n\n".format(name)
         for q, src in quotes:
             body += '- "{}" ({}, 2026-11-12)\n'.format(q, src)
-        body += "\n## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Ours\n\n{}\n".format(ours)
+        body += "\n## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Working notes\n\n{}\n".format(ours)
         (d / "GOAL.md").write_text(body)
         return str(d / "GOAL.md")
 
@@ -214,7 +214,7 @@ def main():
         g1, g2 = f.goal("one"), f.goal("two", ours="other notes")
         r1, r2 = f.bind("s1", g1, tokens=10000), f.bind("s2", g2, tokens=10000)
         check(paths_in(ctx_of(r1)) == [g1] and paths_in(ctx_of(r2)) == [g2], "bind reprints only the session's own goal", (r1["out"][:200], r2["out"][:200]))
-        check("our notes" in ctx_of(r1) and "other notes" not in ctx_of(r1), "the reprint carries the Ours section of its own goal only")
+        check("our notes" in ctx_of(r1) and "other notes" not in ctx_of(r1), "the reprint carries the Working notes section of its own goal only")
         check("auditor card" not in ctx_of(r1) and "closer to the original" in ctx_of(r1), "the checks section is left out of the reprint, the owner's words are in")
         f.asst("s1", tokens=95000)
         f.asst("s2", tokens=95000)
@@ -750,10 +750,19 @@ def main():
             r = slip(q, n)
             check(r["rc"] == 1 and "not verbatim" in r["err"], "refused: " + name, r)
         g = f.goal("c2")
-        t = Path(g).read_text().replace("## Ours", "## Notes")
+        t = Path(g).read_text().replace("## Working notes", "## Notes")
         Path(g).write_text(t)
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
-        check(r["rc"] == 1 and "last section" in r["err"], "a goal file whose last section is not Ours is refused", r)
+        check(r["rc"] == 1 and "last section" in r["err"], "a goal file whose last section is not Working notes is refused", r)
+        g = f.goal("c2w")
+        base = Path(g).read_text().replace("## Working notes", "## Ours")
+        Path(g).write_text(base.replace("## Ours", "## Working notes"))
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 0, "a goal file whose last section is `## Working notes` passes the check", r)
+        Path(g).write_text(base)
+        r = f.run(None, args=("check", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and "## Working notes" in r["err"] and "last section" in r["err"],
+              "a goal file whose last section is `## Ours` is refused, naming `## Working notes`", r)
         g = f.goal("c3", ours="y" * 12000)
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
         check(r["rc"] == 1 and "10,000" in r["err"], "a reprint over the platform's additionalContext limit is refused", r)
@@ -765,7 +774,7 @@ def main():
         body = "# Goal: {}\n\n## The owner's words\n\n{}\n\n".format(name, words_body)
         if full is not None:
             body += "## The owner's words, in full\n\n{}\n\n".format(full)
-        body += "## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Ours\n\nour notes\n"
+        body += "## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Working notes\n\nour notes\n"
         (d / "GOAL.md").write_text(body)
         return str(d / "GOAL.md")
     F1 = '"{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE1)
@@ -900,10 +909,10 @@ def main():
         g = f.goal("rechecks", ours="### Cross-checks we owe\n\nkeep this line")
         body = ctx_of(f.bind("rb", g, tokens=10000))
         check(QUOTE1 in body and "keep this line" in body and "auditor card" not in body,
-              "a goal titled with `checks` reprints its words and Ours; only the `## Checks` section is dropped", body[-300:])
+              "a goal titled with `checks` reprints its words and Working notes; only the `## Checks` section is dropped", body[-300:])
         g = f.goal("fence", ours="plan:\n```\n# run the checks first\nmake x\n```\nlast line of ours")
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
-        check(r["rc"] == 0, "a `# comment` inside a code fence in Ours is not a heading: check passes", r)
+        check(r["rc"] == 0, "a `# comment` inside a code fence in Working notes is not a heading: check passes", r)
         body = ctx_of(f.bind("rf", g, tokens=10000))
         check("# run the checks first" in body and "last line of ours" in body, "the reprint keeps a fenced block whole", body[-300:])
 
