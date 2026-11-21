@@ -68,7 +68,7 @@ _doc_lock = threading.Lock()
 # defaults ships no file at all.
 #
 # The seam is deliberately four values and not a plugin system. Nothing today
-# needs to add a tab or a route, and a extension mechanism built for one
+# needs to add a tab or a route, and an extension mechanism built for one
 # consumer is machinery with no second opinion to keep it honest.
 
 _CONFIG_DEFAULTS = {
