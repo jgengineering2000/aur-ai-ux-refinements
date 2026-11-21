@@ -317,7 +317,7 @@ HYPHEN_PHRASES = ['well known', 'real world', 'single threaded', 'multi threaded
                   'low resolution', 'up to date', 'long running', 'short lived', 'long lived', 'user facing',
                   'first class', 'owner stated']
 HY_PREV = {'a', 'an', 'the', 'this', 'that', 'each', 'every', 'any', 'our', 'its', 'their', 'no', 'of', 'for', 'in', 'with', 'by', 'and', 'or'}
-HY_NEXT_STOP = {'is', 'are', 'was', 'were', 'be', 'been', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'for', 'the', 'a', 'an',
+HY_NEXT_STOP = {'only', 'entirely', 'after', 'before', 'during', 'since', 'until', 'because', 'while', 'where', 'here', 'there', 'also', 'even', 'still', 'just', 'all', 'now', 'once', 'is', 'are', 'was', 'were', 'be', 'been', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'for', 'the', 'a', 'an',
                 'by', 'with', 'it', 'as', 'that', 'which', 'from', 'when', 'if', 'but', 'then', 'only', 'so', 'this', 'these',
                 'those', 'than', 'too', 'not', 'will', 'can', 'may', 'must', 'does', 'do', 'has', 'have', 'had', 'we', 'you',
                 'they', 'he', 'she', 'i'}
@@ -341,6 +341,7 @@ _RULES = [
     ('loose', 'loose_a', _rx(r"\b(to|will|would|could|can|might|must|should|never|won't|cannot)\s+loose\b")),
     ('lose', 'loose_b', _rx(r'\b(is|are|too|very|become|becomes)\s+lose\b')),
     ('their ', 'there_a', _rx(r'\btheir\s+(is|are|was|were)\b')),
+    (' as ', 'asas', _rx(r'\b(a)\s+(\w+)\s+as\s+(?:possible|practical|necessary|reasonable|feasible)\b')),
     ('own', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
     ('respective', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
     ('selves', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
@@ -409,13 +410,15 @@ def grammar(masked):
                 add(m.start(), m.end(), 'there', g, 'there ' + m.group(1))
             elif tag == 'there_b':
                 add(m.start(), m.end(), 'there', g, 'their ' + m.group(2))
+            elif tag == 'asas':
+                add(m.start(), m.start(2) + len(m.group(2)) + 3 + 0, 'asas', masked[m.start():m.end(2) + 3], 'as ' + m.group(2) + ' as')
             elif tag == 'couldof':
                 add(m.start(), m.end(), 'couldof', g, m.group(1) + ' have')
     for first, ph, rx in _HYPHEN:
         if first not in lower:
             continue
         for m in rx.finditer(masked):
-            if m.group(1).lower() in HY_PREV and m.group(3).lower() not in HY_NEXT_STOP:
+            if m.group(1).lower() in HY_PREV and m.group(3).lower() not in HY_NEXT_STOP and not m.group(3).lower().endswith('ly'):
                 add(m.start(2), m.end(2), 'hyphen', m.group(2), re.sub(r'\s+', '-', m.group(2)))
     return sorted(set(out))
 

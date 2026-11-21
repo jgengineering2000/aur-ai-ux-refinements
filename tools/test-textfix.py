@@ -150,11 +150,12 @@ HITS = [
     ('there own value', 'there', 'there own', 'their own'),
     ('it could of failed', 'couldof', 'could of', 'could have'),
     ('the well known fact', 'hyphen', 'well known', 'well-known'),
+    ('getting a close as possible to it', 'asas', 'a close as', 'as close as'),
 ]
 MISSES = [
     'a user and a unit and a one', 'an hour and an honest man and an HTML page', 'it had had effect',
     "its own value and it's a fact", 'more than that', 'we will lose data', 'there is a problem',
-    'their own value', 'it could have failed', 'it is well known', 'a and b and a or b', 'a usable one', 'a Unix count and a unix time', 'an unidentified value', 'a unit and a union', 'A also and A apple', 'a along b', 'a run over its hard stop', 'so its being alive says', 'its A.58 tag', 'solve       solve aligned columns', 'See see the list', 'Ix  Ix and Iy  Iy', 'keys W washout, A area replacement', 'max, or OR combined', 'Deliverable A item 7',
+    'their own value', 'it could have failed', 'it is well known', 'a and b and a or b', 'a usable one', 'eliminates the first class entirely', 'and read only after the rows', 'the full resolution is kept', 'as close as possible at full resolution', 'a Unix count and a unix time', 'an unidentified value', 'a unit and a union', 'A also and A apple', 'a along b', 'a run over its hard stop', 'so its being alive says', 'its A.58 tag', 'solve       solve aligned columns', 'See see the list', 'Ix  Ix and Iy  Iy', 'keys W washout, A area replacement', 'max, or OR combined', 'Deliverable A item 7',
 ]
 
 
