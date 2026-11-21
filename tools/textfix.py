@@ -306,7 +306,7 @@ def aspell_suggest(ws):
 # ---- grammar -----------------------------------------------------------------------------------------------
 
 W = r"[A-Za-z]+(?:'[A-Za-z]+)?"
-CONSONANT_SOUND = ('uni', 'use', 'usu', 'uti', 'uri', 'url', 'utf', 'usb', 'uuid', 'eu', 'one', 'once', 'ubiq', 'ura', 'ure', 'ute')
+CONSONANT_SOUND = ('uni', 'use', 'usu', 'uti', 'uri', 'url', 'utf', 'usb', 'uuid', 'eu', 'one', 'once', 'ubiq', 'ura', 'ure', 'ute', 'usa')
 SILENT_H = ('hour', 'honest', 'honor', 'honour', 'heir')
 A_STOP = {'and', 'are', 'any', 'as', 'at', 'is', 'in', 'if', 'of', 'on', 'to', 'it', 'its', 'or', 'out', 'our', 'into', 'onto', 'else', 'each', 'all', 'but'}
 ITS_BEFORE_CONTRACTION = ('a', 'an', 'the', 'not', 'been', 'being', 'easy', 'hard', 'possible', 'likely', 'worth')
@@ -364,6 +364,9 @@ def grammar(masked):
     if len(lower) < 5:
         return out
     for m in _DOUBLED.finditer(masked):
+        a, b = m.group(0).split()[0], m.group(0).split()[-1]
+        if a != b and (a.isupper() or b.isupper()):
+            continue  # "or OR": a keyword next to the same word in capitals is not a slip
         if whole(m) and m.group(1).lower() not in ('had', 'that') and len(m.group(1)) >= 2 and m.group(1).isalpha():
             add(m.start(), m.end(), 'doubled', m.group(0), m.group(1))
     if ' a' in lower or 'a ' in lower:
@@ -372,6 +375,9 @@ def grammar(masked):
                 continue
             art, nxt = m.group(1), m.group(2)
             nl = nxt.lower()
+            before = masked[:m.start()].rstrip()
+            if art[0] == 'A' and before and before[-1] not in '.!?:"' and not re.fullmatch(r'[-*+>]|\d+[.)]', before.split()[-1]):
+                continue  # a capital A inside a sentence is a label ("Deliverable A item"), not an article
             if nxt.isupper() or len(nxt) < 3 or nl in A_STOP:
                 continue
             starts_vowel = nl[0] in 'aeiou' and not nl.startswith(CONSONANT_SOUND)
