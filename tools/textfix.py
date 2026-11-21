@@ -677,6 +677,15 @@ def code_part(ln):
     return re.split(r'\s(?://|#)\s', ln, maxsplit=1)[0]
 
 
+def code_name(token, text):
+    """Does `token` occur in code as a name rather than as prose in a string or docstring? A token holding _ . or / is
+    always a name; a hyphenated one only when it stands right after or before a quote, `=` or `--` (a flag or a mode value),
+    so a prose compound such as one in a help string does not count."""
+    if re.search(r'[_./]', token):
+        return True
+    return re.search(r'(?:["\'`=]|--)' + re.escape(token) + r'(?![\w-])|(?<![\w-])' + re.escape(token) + r'["\'`=]', text) is not None
+
+
 def resolve_code_mentions(repo, out, pending):
     """pending: {(file, line, col): token}. Marks the rows whose token occurs in a tracked code file as mentions."""
     want = set(pending.values())
@@ -694,7 +703,7 @@ def resolve_code_mentions(repo, out, pending):
         except OSError:
             continue
         for w in want - found:
-            if w in text:
+            if w in text and code_name(w, text):
                 found.add(w)
         if found == want:
             break
