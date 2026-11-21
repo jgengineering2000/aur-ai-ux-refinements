@@ -736,6 +736,17 @@ not shipped"); the next reader wants the current truth, not an archaeology trail
 Sole exception: dated *measurements* (benchmark/trace/profile results) keep their
 date and provenance; architecture and spec prose does not.
 
+**The owner's words are recorded corrected, everywhere, without exception**
+(owner 2026-11-20): "There is no place that my words should be recorded without
+correcting grammar or spelling typos. If there is ambiguity, then ask, but I
+think that is almost never the case. This applies across the codebase and
+documentation in all cases, without exception." Every quote, ruling, goal file,
+memory, spec, commit message, comment and tool fixture carries the corrected
+text. A quote's source stays cited, and a tool that checks a quote against its
+source accepts the correction rather than demanding the slip. Where a slip
+could be read two ways, ask which was meant; never record it uncorrected to
+avoid asking.
+
 ## AI-Authored Documents
 
 Planning/audit/status docs the assistant generates follow the same anti-drift
