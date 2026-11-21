@@ -718,6 +718,37 @@ def main():
         check(r["rc"] == 1, "a transcript line past the end is refused", r)
         r = chk(((QUOTE1, str(f.repo / "docs" / "src.md") + ":2"),))
         check(r["rc"] == 1 and "absolute" in r["err"], "an absolute path as a source is refused", r)
+        # corrected quotes: spelling and grammar slips are accepted and listed; a change of meaning is refused
+        (f.repo / "docs" / "slips.md").write_text(
+            "is can be labels here\n"
+            "because Its the aggragation of it\n"
+            "do this if not adequetly addressed now\n"
+            "you should be created a code entity today\n"
+            "do it seperately and a LLM managed way\n"
+            "the owner rejected the plan\n"
+            "it is working fine\n"
+            "it is not working fine\n"
+            "send 5 images now\n")
+
+        def slip(q, n):
+            return chk(((q, "docs/slips.md:{}".format(n)),))
+        for q, n, shown, name in (
+                ("it can be labels", 1, "is -> it", "a slip in a function word"),
+                (", because it's the aggregation", 2, "aggragation -> aggregation", "an apostrophe and a spelling slip"),
+                ("if it is not adequately addressed", 3, "adequetly -> adequately", "inserted function words and a spelling slip"),
+                ("you should be creating a code entity", 4, "created -> creating", "an inflection"),
+                ("separately", 5, "seperately -> separately", "a one-word spelling fix"),
+                ("an LLM-managed", 5, "a -> an", "an article and a hyphen")):
+            r = slip(q, n)
+            check(r["rc"] == 0 and "corrections" in r["out"] and shown in r["out"], "corrected quote passes and lists its correction: " + name, r)
+        for q, n, name in (
+                ("the owner refused the plan", 6, "a content word replaced"),
+                ("it is not working fine", 7, "a negation added"),
+                ("it is working fine", 8, "a negation dropped"),
+                ("send 3 images now", 9, "a number changed"),
+                ("the owner liked cheese", 6, "words absent from the source")):
+            r = slip(q, n)
+            check(r["rc"] == 1 and "not verbatim" in r["err"], "refused: " + name, r)
         g = f.goal("c2")
         t = Path(g).read_text().replace("## Ours", "## Notes")
         Path(g).write_text(t)

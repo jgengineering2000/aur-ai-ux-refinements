@@ -533,6 +533,133 @@ def fragments(q):
     return [norm(f) for f in q.split("...") if norm(f)]
 
 
+# ---- corrected quotes: the owner's words with spelling and grammar slips corrected (ai_common, Spec Documents)
+NEGATIONS = {"not", "no", "never", "nor", "cannot", "none", "nothing", "neither", "nobody", "without"}
+ART = {"a", "an", "the"}
+COP = {"is", "are", "was", "were", "be", "been", "being", "am"}
+PRON = {"it", "its"}
+FUNC = ART | COP | PRON | {"to", "of", "in", "on", "at", "for", "by", "that", "this", "these", "those", "there", "their", "they", "we", "you", "i", "he", "she", "do", "does", "did", "has", "have", "had", "with", "as", "if", "so", "and", "or", "but", "because"}
+
+
+def _toks(s):
+    """[(raw, key)]: whitespace/hyphen separated, edge punctuation stripped from raw, key = lowercase alphanumerics"""
+    out = []
+    for w in re.split(r"[\s\-\u2010-\u2015]+", s):
+        raw = re.sub(r"^[^\w]+|[^\w]+$", "", w)
+        key = re.sub(r"[^0-9a-z]", "", raw.lower())
+        if key:
+            out.append((raw, key))
+    return out
+
+
+def _locked(raw, key):
+    """a token whose meaning an edit would change: negation or number, never corrected"""
+    return key in NEGATIONS or any(c.isdigit() for c in key) or "n't" in raw.lower() or "n\u2019t" in raw.lower() or bool(re.match(r"^(?:do|does|did|is|are|was|were|has|have|had|can|could|would|should|must|won|ca|ai|need|ought)nt$", key))
+
+
+def _lev(a, b):
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _same_word_fixed(a, b):
+    """spelling or inflection fix between two content-word keys (a != b)"""
+    m = min(len(a), len(b))
+    if m < 4:
+        return False
+    if _lev(a, b) <= max(1, m // 4):
+        return True
+    pre = len(os.path.commonprefix([a, b]))
+    return pre >= max(3, -(-m * 6 // 10))
+
+
+def _sub_cost(q, s):
+    """1 when Q's token q stands for S's token s as a correction, else None; q, s are (raw, key)"""
+    (qr, qk), (sr, sk) = q, s
+    if qk == sk:
+        return 0 if qr == sr else 1          # case or apostrophe
+    if _locked(qr, qk) or _locked(sr, sk):
+        return None
+    if qk in FUNC and sk in FUNC:
+        if any(qk in g and sk in g for g in (ART, COP, PRON)):
+            return 1
+        if (qk in COP and sk in PRON or qk in PRON and sk in COP) and _lev(qk, sk) <= 1:
+            return 1
+        return None
+    if qk in FUNC or sk in FUNC:
+        return None
+    return 1 if _same_word_fixed(qk, sk) else None
+
+
+def corrected_span(q, s):
+    """(corrections, [(from, to)]) of the cheapest alignment of the quote word list q to a contiguous span of the source word list s
+    (every difference one correction), or None. Insertions/deletions are function words only; a join/split costs 1."""
+    n, m = len(q), len(s)
+    INF = 10 ** 9
+    # d[i][j]: cheapest cost aligning q[:i] to a span of s ending at j (start free)
+    d = [[INF] * (m + 1) for _ in range(n + 1)]
+    back = [[None] * (m + 1) for _ in range(n + 1)]
+    for j in range(m + 1):
+        d[0][j] = 0
+    for i in range(n + 1):
+        for j in range(m + 1):
+            c = d[i][j]
+            if c >= INF:
+                continue
+            def go(i2, j2, cost, op):
+                if i2 <= n and j2 <= m and c + cost < d[i2][j2]:
+                    d[i2][j2] = c + cost
+                    back[i2][j2] = (i, j, op)
+            if i < n and j < m:
+                sc = _sub_cost(q[i], s[j])
+                if sc is not None:
+                    go(i + 1, j + 1, sc, (s[j][0], q[i][0]) if sc else None)
+            if 0 < i < n - 1 and q[i][1] in FUNC and not _locked(*q[i]):   # never at an edge: that would drop what the source holds beside it
+                go(i + 1, j, 1, ("", q[i][0]))                    # the quote adds a function word
+            if j < m and i > 0 and s[j][1] in FUNC and not _locked(*s[j]):
+                go(i, j + 1, 1, (s[j][0], ""))                    # the quote drops a function word
+            if i < n and j + 1 < m:                               # one quote word for two source words
+                a, b = s[j], s[j + 1]
+                if q[i][1] == a[1] + b[1] and not (a[1] in FUNC and b[1] in FUNC) and not any(_locked(*t) for t in (a, b)):
+                    go(i + 1, j + 2, 1, (a[0] + " " + b[0], q[i][0]))
+            if i + 1 < n and j < m:                               # two quote words for one source word
+                a, b = q[i], q[i + 1]
+                if s[j][1] == a[1] + b[1] and not (a[1] in FUNC and b[1] in FUNC) and not any(_locked(*t) for t in (a, b)):
+                    go(i + 2, j + 1, 1, (s[j][0], a[0] + " " + b[0]))
+    best = min(range(m + 1), key=lambda j: d[n][j])
+    if d[n][best] >= INF:
+        return None
+    ops, i, j = [], n, best
+    while i > 0:
+        pi, pj, op = back[i][j]
+        if op:
+            ops.append(op)
+        i, j = pi, pj
+    return d[n][best], ops[::-1]
+
+
+def max_corrections(n):
+    """the quote's majority must be verbatim, else it is a paraphrase; a one-word quote may carry one slip"""
+    return max(1, n // 2)
+
+
+def match_fragment(f, text):
+    """(True, [(from, to)]) when fragment f is in text verbatim or with corrections only, else (False, [])"""
+    if f in norm(text):
+        return True, []
+    q = _toks(f)
+    r = corrected_span(q, _toks(text)) if q else None
+    if r is None or r[0] > max_corrections(len(q)):
+        return False, []
+    return True, r[1]
+
+
+
 def reprint_text(goals, reason, sid=None):
     parts = ["{} ({}). The owner's rule: the goal is reprinted in your reply. In your next reply, before any decision, put each "
              "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim (every quote word for word), then end it with its "
@@ -605,11 +732,17 @@ def source_text(src, root):
 
 def check_goal(path):
     """list of problems (empty means the goal file is valid)"""
+    return check_goal_full(path)[0]
+
+
+def check_goal_full(path):
+    """(problems, corrections): corrections is [(source, from, to)] accepted in the quotes"""
+    fixes = []
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
     except OSError as e:
-        return ["cannot read {}: {}".format(path, e)]
+        return ["cannot read {}: {}".format(path, e)], fixes
     probs = []
     heads = [h for h, _ in sections(text)[1:]]
     if not re.match(r"^# Goal: \S", heads[0] if heads else ""):
@@ -634,14 +767,15 @@ def check_goal(path):
         if t is None:
             probs.append("source {!r} refused: {}".format(src, why))
             continue
-        nt = norm(t)
         for f in fragments(q):
-            if f not in nt:
-                probs.append("fragment not verbatim in {}: {!r}".format(src, f[:100]))
+            ok, fx = match_fragment(f, t)
+            if not ok:
+                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected): {!r}".format(src, f[:100]))
+            fixes += [(src, a, b) for a, b in fx]
     n = len(reprint_text([os.path.abspath(path)], "x"))
     if n > MAX_INJECT:
         probs.append("the reprint is {} characters; the platform moves an additionalContext over 10,000 to a file (limit {})".format(n, MAX_INJECT))
-    return probs
+    return probs, fixes
 
 
 # ---------------------------------------------------------------- cache
@@ -1146,14 +1280,16 @@ def main():
     if cmd == "owner" and len(rest) == 1:
         return cli_owner(rest[0])
     if cmd == "check" and len(rest) == 1:
-        probs = check_goal(rest[0])
+        probs, fixes = check_goal_full(rest[0])
         for p in probs:
             sys.stderr.write("focus: check refused: {}\n".format(p))
         if probs:
             log("ERROR", "-", "cli-check", "refused", goal=os.path.abspath(rest[0]), problems=len(probs), first=probs[0])
             return 1
         with open(rest[0], encoding="utf-8") as fh:
-            sys.stdout.write("ok: {} quotes verbatim in their sources\n".format(len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))))
+            nq = len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))
+        sys.stdout.write("ok: {} quotes in their sources, {} corrections{}\n".format(
+            nq, len(fixes), ": " + "; ".join("{}: {} -> {}".format(sr, a or "(none)", b or "(none)") for sr, a, b in fixes) if fixes else ""))
         return 0
     if cmd == "prune" and not rest:
         sys.stdout.write("pruned {}\n".format(len(prune())))

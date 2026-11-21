@@ -38,7 +38,11 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
   `## The owner's words, in full` (after the words, before Checks; bullet form only) is the auditor's reference: `check` verifies it, the reprint
   leaves it out, and the Stop hook does not ask for it.
 - A source is `<repo-relative path>:<line>` (or `:<a>-<b>`) or `transcript <session-id prefix> line <N>` (or `lines <a>-<b>`); never an absolute path.
-- A quote is verbatim: whitespace may differ, nothing else. `...` inside a quote skips text between two verbatim fragments.
+- A quote is the owner's words with spelling and grammar corrected (a typo is never recorded; an ambiguity is asked about). `check` accepts a fragment found
+  verbatim (whitespace may differ), or with corrections only: a spelling fix, an inflection, a function word added, dropped or changed (a, an, the; is, it),
+  a capital or apostrophe, a split or join, at most half the fragment's words (at least one). It lists each accepted correction in its `ok:` line.
+  It refuses a changed negation or number, a content word replaced by a different word, and words not in the source, naming the fragment.
+  `...` inside a quote skips text between two fragments.
 - Take quotes from the raw message, never from a summary, a recap or a supervisor's paraphrase.
 - The reprint (the file minus the Checks and full-list sections) must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
 
