@@ -546,7 +546,7 @@ def scan_repo(repo):
     nxt_words = {r[4].split()[1] for r in raw if r[3] == 'article'}
     sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl} | nxt_words)
     raw = [r for r in raw if r[3] != 'article' or r[4].split()[1] not in sug]
-    out, seen = [], set()
+    out, seen, occ = [], set(), {}
     for r in raw:
         name, no, col, kind, word, line, is_html = r[:7]
         if kind == 'spell':
@@ -560,10 +560,12 @@ def scan_repo(repo):
                 continue
             s = r[7]
         if is_html:
-            m = re.search(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', line)
-            if not m:
+            nth = occ.get((name, no, word), 0)
+            occ[(name, no, word)] = nth + 1
+            ms = list(re.finditer(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', line))
+            if nth >= len(ms):
                 continue
-            col = m.start()
+            col = ms[nth].start()
         key = (name, no, col, kind, word)
         if key in seen:
             continue

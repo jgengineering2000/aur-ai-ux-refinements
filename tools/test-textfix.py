@@ -271,6 +271,18 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.read('a.md'), 'first line\nThis has a teh slip.\n')
         self.assertEqual(self.read('b.md'), 'And the other.\n')
 
+    def test_html_repeated_word_on_one_line_every_occurrence_fixed(self):
+        repo = spell(self.t.name + '/h', {'a.html': '<p>one teh and two teh more</p>\n'})
+        tsv = os.path.join(self.t.name, 'h.tsv')
+        self.assertEqual(run('scan', '--repo', repo, '--tsv', tsv).returncode, 0)
+        rows = [ln for ln in open(tsv) if not ln.startswith('#')]
+        self.assertEqual(len(rows), 2)
+        dec = self.decided(tsv, 'fix')
+        r = run('apply', '--repo', repo, dec)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(repo, 'a.html')) as f:
+            self.assertEqual(f.read(), '<p>one the and two the more</p>\n')
+
     def test_changed_line_refused(self):
         dec = self.decide('fix')
         write(self.repo, 'a.md', 'first line\nThis has a teh slip, edited.\n')
