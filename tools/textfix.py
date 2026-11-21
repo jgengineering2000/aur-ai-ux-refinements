@@ -19,7 +19,7 @@ the start of the run, and hash(line) equals the hash at scan time.
                                                     `except` exempts one line in .textfix-except (a deliberate grammar case, or a proper name
                                                     or title keeping its own spelling), until the line changes
 """
-import argparse, ast, fnmatch, hashlib, html.parser, io, json, logging, os, re, shutil, subprocess, sys, time, tokenize, urllib.parse, urllib.request
+import argparse, ast, difflib, fnmatch, hashlib, html.parser, io, json, logging, os, re, shutil, subprocess, sys, time, tokenize, urllib.parse, urllib.request
 
 LOG = logging.getLogger('textfix')
 MASK = '\x00'
@@ -546,7 +546,7 @@ def scan_repo(repo):
     nxt_words = {r[4].split()[1] for r in raw if r[3] == 'article'}
     sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl} | nxt_words)
     raw = [r for r in raw if r[3] != 'article' or r[4].split()[1] not in sug]
-    out, seen, occ = [], set(), {}
+    out, seen, occ, pending = [], set(), {}, {}
     for r in raw:
         name, no, col, kind, word, line, is_html = r[:7]
         if kind == 'spell':
@@ -566,11 +566,18 @@ def scan_repo(repo):
             if nth >= len(ms):
                 continue
             col = ms[nth].start()
+        if kind == 'spell':
+            m = is_mention(line, col, word, s)
+            if m is True:
+                kind = 'mention'
+            elif m:
+                pending[(name, no, col)] = m[1]
         key = (name, no, col, kind, word)
         if key in seen:
             continue
         seen.add(key)
         out.append({'file': name, 'line': no, 'col': col, 'kind': kind, 'word': word, 'suggestion': s, 'hash': sha(line)})
+    resolve_code_mentions(repo, out, pending)
     out.sort(key=lambda c: (c['file'], c['line'], c['col']))
     LOG.info('scan %s: %d files read, %d unreadable or oversized, %d candidates, %.1fs', os.path.basename(repo),
              nfiles, skipped, len(out), time.time() - t0)
@@ -626,11 +633,74 @@ def read_decisions(path):
     return rows
 
 
+NAMING_CUE = re.compile(r'\b(refus\w*|renam\w*|spell\w*|spelt|british|american|versus|vs|not|instead|rather than|called|named?s?|flags?|labell?ed|labels?)\b|->|\u2192|=>|["`\u201c]', re.I)
+CODE_EXT = ('.rs', '.py', '.sh', '.js', '.ts', '.toml', '.json', '.c', '.h', '.cpp', '.css', '.yml', '.yaml')
+
+
+def is_mention(line, col, word, sug):
+    """A spelling that is NAMED rather than used: respelling it would change the meaning.
+    True when (a) the word is part of a flag (--x), a mode value (=) ; (b) the line also holds the near spelling of the
+    same word (a contrast); (c) it is quoted or backticked alone. Returns ('code', token) when the word is joined by
+    - _ . / to other characters: a mention only if that token occurs in tracked code (resolved after the scan)."""
+    end = col + len(word)
+    before = line[col - 1] if col else ''
+    after = line[end] if end < len(line) else ''
+    after2 = line[end + 1] if end + 1 < len(line) else ''
+    if before == '=' or after == '=':
+        return True
+    if before == '-' and ((col >= 2 and line[col - 2] == '-') or col < 2 or not line[col - 2].isalnum()):
+        return True
+    if len(word) >= 5 and sug and ' ' not in sug and difflib.SequenceMatcher(None, word.lower(), sug.lower()).ratio() >= 0.8:
+        for om in re.finditer(r'(?<![\w-])' + re.escape(sug) + r'(?![\w-])', line, re.I):
+            lo, hi = sorted((om.start(), col))
+            if hi - lo <= 80 and NAMING_CUE.search(line[max(0, lo - 12):hi + len(word) + 12]):
+                return True
+    if before and before in '"`\'\u201c' and after and after in '"`\'\u201d':
+        return True
+    joined_l = before in '-_./' and before and col >= 2 and line[col - 2].isalnum()
+    joined_r = after in '-_./' and after and (after2.isalnum() or (after2 != '' and after2 in '-_'))
+    if joined_l or joined_r:
+        lo, hi = col, end
+        while lo > 0 and re.match(r'[\w.\-/]', line[lo - 1]):
+            lo -= 1
+        while hi < len(line) and re.match(r'[\w.\-/]', line[hi]):
+            hi += 1
+        return ('code', line[lo:hi].strip('.-/_').lower())
+    return False
+
+
+def resolve_code_mentions(repo, out, pending):
+    """pending: {(file, line, col): token}. Marks the rows whose token occurs in a tracked code file as mentions."""
+    want = set(pending.values())
+    if not want:
+        return
+    found = set()
+    files = subprocess.run(['git', '-C', repo, 'ls-files'], capture_output=True, text=True).stdout.split('\n')
+    tokre = re.compile(r'[\w][\w.\-/]*[\w]|[\w]')
+    for name in files:
+        if not name.endswith(CODE_EXT) or name.startswith('third_party/'):
+            continue
+        try:
+            with open(os.path.join(repo, name), encoding='utf-8', errors='replace') as f:
+                text = f.read().lower()
+        except OSError:
+            continue
+        for w in want - found:
+            if w in text:
+                found.add(w)
+        if found == want:
+            break
+    for c in out:
+        t = pending.get((c['file'], c['line'], c['col']))
+        if t is not None and t in found and c['kind'] == 'spell':
+            c['kind'] = 'mention'
+
+
 def cmd_apply(a):
     t0 = time.time()
     rows = read_decisions(a.decisions)
     dirty = dirty_paths(a.repo)
-    fixes = [r for r in rows if r['action'] == 'fix']
+    fixes = [r for r in rows if r['action'] == 'fix' and r['kind'] != 'mention']
     refused, changed, done, touched = set(), 0, 0, []
     byfile = {}
     for r in fixes:
@@ -674,6 +744,9 @@ def cmd_apply(a):
             touched.append(name)
     refused_rows = 0
     for r in rows:
+        if r['action'] == 'fix' and r['kind'] == 'mention':
+            LOG.error('%s:%d: fix row for a mention (%r) refused: the spelling is named, not used; respelling changes the meaning', r['file'], r['line'], r['word'])
+            refused_rows += 1
         if r['action'] == 'word' and r['kind'] != 'spell':
             LOG.error('%s:%d: %r row for a %s candidate (%r) refused: `word` is for spelling only (a grammar phrase would be '
                       'exempt everywhere); `except` exempts one line', r['file'], r['line'], r['action'], r['kind'], r['word'])

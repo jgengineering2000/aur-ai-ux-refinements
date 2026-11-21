@@ -283,6 +283,24 @@ class Apply(unittest.TestCase):
         with open(os.path.join(repo, 'a.html')) as f:
             self.assertEqual(f.read(), '<p>one the and two the more</p>\n')
 
+    def test_named_spellings_are_mentions_not_fixes(self):
+        text = ('flag (--colour-curve refused by name)\n'      # attached to --/-
+                'color is not colour here\n'                  # both spellings on the line
+                'the word "colour" names a spelling\n'        # quoted alone
+                'mode (default colour-enhance = x)\n'          # a mode value with a hyphen
+                'a colour-wise reader\n'                     # a prose compound, not in code
+                'a plain colour sentence\n')                  # a use
+        repo = spell(self.t.name + '/m', {'a.md': text, 'b.rs': 'const M: &str = "colour-enhance";\n'})
+        tsv = os.path.join(self.t.name, 'm.tsv')
+        self.assertEqual(run('scan', '--repo', repo, '--tsv', tsv).returncode, 0)
+        rows = {int(ln.split('\t')[2]): ln.split('\t')[4] for ln in open(tsv) if not ln.startswith('#')}
+        self.assertEqual(rows, {1: 'mention', 2: 'mention', 3: 'mention', 4: 'mention', 5: 'spell', 6: 'spell'})
+        dec = self.decided(tsv, 'fix')
+        r = run('apply', '--repo', repo, dec)
+        self.assertNotEqual(r.returncode, 0)
+        with open(os.path.join(repo, 'a.md')) as f:
+            self.assertEqual(f.read(), text.replace('a plain colour', 'a plain color').replace('a colour-wise', 'a color-wise'))
+
     def test_changed_line_refused(self):
         dec = self.decide('fix')
         write(self.repo, 'a.md', 'first line\nThis has a teh slip, edited.\n')
