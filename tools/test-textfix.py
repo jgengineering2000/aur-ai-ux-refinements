@@ -168,6 +168,46 @@ class Grammar(unittest.TestCase):
         self.assertEqual('xx we want to to go'[g[0][0]:g[0][0] + len(g[0][3])], 'to to')
 
 
+class LanguageToolBackend(unittest.TestCase):
+    """The optional backend is found at run time; a fake `languagetool` command stands in for the real one."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.repo = spell(self.t.name, {'a.md': 'Everyone are here.\n'})
+        self.bin = os.path.join(self.t.name, 'bin')
+        os.makedirs(self.bin)
+
+    def fake(self, body):
+        p = os.path.join(self.bin, 'languagetool')
+        with open(p, 'w') as f:
+            f.write('#!/bin/sh\ncat >/dev/null\n' + body + '\n')
+        os.chmod(p, 0o755)
+
+    def scan(self):
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ['PATH'])
+        return subprocess.run([sys.executable, TOOL, 'scan', '--repo', self.repo], capture_output=True, text=True, env=env)
+
+    def test_absent_backend_runs_rules_and_says_so(self):
+        r = subprocess.run([sys.executable, TOOL, 'scan', '--repo', self.repo], capture_output=True, text=True,
+                           env=dict(os.environ, TEXTFIX_LT_URL=''))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('rules only', r.stderr)
+
+    def test_discovered_backend_candidates_join_the_list(self):
+        self.fake('echo \'{"matches":[{"offset":9,"length":3,"replacements":[{"value":"is"}],"rule":{"category":{"id":"GRAMMAR"}}}]}\'')
+        r = self.scan()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('a.md:1: lt: are -> is', r.stdout)
+        self.assertIn('LanguageTool', r.stderr)
+
+    def test_failing_backend_is_logged_and_rules_carry_on(self):
+        self.fake('echo boom >&2; exit 7')
+        r = self.scan()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('failed', r.stderr)
+
+
 def run(*args, cwd=None):
     return subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True, cwd=cwd)
 

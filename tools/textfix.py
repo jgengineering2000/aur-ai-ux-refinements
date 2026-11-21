@@ -17,7 +17,7 @@ the start of the run, and hash(line) equals the hash at scan time.
     textfix.py scan  --repo DIR [--tsv FILE]        candidates on stdout, then a count per word; TSV skeleton to FILE
     textfix.py apply --repo DIR DECISIONS           apply `fix` rows, add `word` rows to .textfix-words
 """
-import argparse, ast, fnmatch, hashlib, html.parser, io, logging, os, re, subprocess, sys, time, tokenize
+import argparse, ast, fnmatch, hashlib, html.parser, io, json, logging, os, re, shutil, subprocess, sys, time, tokenize, urllib.parse, urllib.request
 
 LOG = logging.getLogger('textfix')
 MASK = '\x00'
@@ -327,6 +327,29 @@ def _isw(s, i):
     return i >= 0 and i < len(s) and (s[i].isalnum() or s[i] in "_'-")
 
 
+def _rx(pat, flags=re.I):
+    return re.compile(pat, flags)
+
+
+_DOUBLED = _rx(r'\b(' + W + r')\s+\1\b')
+_ARTICLE = _rx(r'\b(an?)\s+(' + W + r')\b')
+# (needle that must occur in the lowercased line, kind, compiled pattern); the needle is a cheap pre-filter.
+_RULES = [
+    ('its ', 'its_a', _rx(r"\bits\s+(" + '|'.join(ITS_BEFORE_CONTRACTION) + r")\b")),
+    ("it's", 'its_b', _rx(r"\bit's\s+(" + '|'.join(ITS_NOUN) + r")\b")),
+    ('then', 'then', _rx(r'\b(' + '|'.join(THAN_BEFORE) + r')\s+then\b')),
+    ('loose', 'loose_a', _rx(r"\b(to|will|would|could|can|might|must|should|never|won't|cannot)\s+loose\b")),
+    ('lose', 'loose_b', _rx(r'\b(is|are|too|very|become|becomes)\s+lose\b')),
+    ('their ', 'there_a', _rx(r'\btheir\s+(is|are|was|were)\b')),
+    ('own', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
+    ('respective', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
+    ('selves', 'there_b', _rx(r"\b(there|they're)\s+(own|respective|selves)\b")),
+    (' of', 'couldof', _rx(r'\b(could|would|should|must|might)\s+of\b(?!\s+course)')),
+]
+_HYPHEN = [(ph.split()[0], ph, _rx(r'\b(' + W + r')\s+(' + r'\s+'.join(ph.split()) + r')\s+(' + W + r')\b'))
+           for ph in HYPHEN_PHRASES]
+
+
 def grammar(masked):
     """[(col, end, kind, word, suggestion)] for one masked line."""
     out = []
@@ -338,56 +361,119 @@ def grammar(masked):
     def whole(m):
         return not _isw(masked, m.start() - 1) and not _isw(masked, m.end())
 
-    for m in re.finditer(r'\b(' + W + r')\s+\1\b', masked, re.I):
+    if len(lower) < 5:
+        return out
+    for m in _DOUBLED.finditer(masked):
         if whole(m) and m.group(1).lower() not in ('had', 'that') and len(m.group(1)) >= 2 and m.group(1).isalpha():
             add(m.start(), m.end(), 'doubled', m.group(0), m.group(1))
-    for m in re.finditer(r'\b(an?)\s+(' + W + r')\b', masked, re.I):
-        if not whole(m) or m.group(1) not in ('a', 'an', 'A', 'An'):
-            continue
-        art, nxt = m.group(1), m.group(2)
-        nl = nxt.lower()
-        if nxt.isupper() or len(nxt) < 3 or nl in A_STOP:
-            continue
-        starts_vowel = nl[0] in 'aeiou' and not nl.startswith(CONSONANT_SOUND)
-        starts_vowel = starts_vowel or nl.startswith(SILENT_H)
-        if art.lower() == 'a' and starts_vowel:
-            if art == 'A' and not nxt.islower():
+    if ' a' in lower or 'a ' in lower:
+        for m in _ARTICLE.finditer(masked):
+            if not whole(m) or m.group(1) not in ('a', 'an', 'A', 'An'):
                 continue
-            sug = ('An' if art == 'A' else 'an') + masked[m.end(1):m.end()]
-            add(m.start(), m.end(), 'article', m.group(0), sug)
-        elif art.lower() == 'an' and not starts_vowel and not nxt[0].isupper():
-            sug = ('A' if art == 'An' else 'a') + masked[m.end(1):m.end()]
-            add(m.start(), m.end(), 'article', m.group(0), sug)
-    for m in re.finditer(r"\bits\s+(" + '|'.join(ITS_BEFORE_CONTRACTION) + r")\b", masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'its', m.group(0), "it's" + masked[m.start() + 3:m.end()])
-    for m in re.finditer(r"\bit's\s+(" + '|'.join(ITS_NOUN) + r")\b", masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'its', m.group(0), 'its' + masked[m.start() + 4:m.end()])
-    for m in re.finditer(r'\b(' + '|'.join(THAN_BEFORE) + r')\s+then\b', masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'then', m.group(0), m.group(1) + ' than')
-    for m in re.finditer(r"\b(to|will|would|could|can|might|must|should|never|won't|cannot)\s+loose\b", masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'loose', m.group(0), m.group(1) + ' lose')
-    for m in re.finditer(r'\b(is|are|too|very|become|becomes)\s+lose\b', masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'loose', m.group(0), m.group(1) + ' loose')
-    for m in re.finditer(r'\btheir\s+(is|are|was|were)\b', masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'there', m.group(0), 'there ' + m.group(1))
-    for m in re.finditer(r"\b(there|they're)\s+(own|respective|selves)\b", masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'there', m.group(0), 'their ' + m.group(2))
-    for m in re.finditer(r'\b(could|would|should|must|might)\s+of\b(?!\s+course)', masked, re.I):
-        if whole(m):
-            add(m.start(), m.end(), 'couldof', m.group(0), m.group(1) + ' have')
-    for ph in HYPHEN_PHRASES:
-        rx = r'\b(' + W + r')\s+(' + r'\s+'.join(ph.split()) + r')\s+(' + W + r')\b'
-        for m in re.finditer(rx, masked, re.I):
+            art, nxt = m.group(1), m.group(2)
+            nl = nxt.lower()
+            if nxt.isupper() or len(nxt) < 3 or nl in A_STOP:
+                continue
+            starts_vowel = nl[0] in 'aeiou' and not nl.startswith(CONSONANT_SOUND)
+            starts_vowel = starts_vowel or nl.startswith(SILENT_H)
+            if art.lower() == 'a' and starts_vowel:
+                if art == 'A' and not nxt.islower():
+                    continue
+                sug = ('An' if art == 'A' else 'an') + masked[m.end(1):m.end()]
+                add(m.start(), m.end(), 'article', m.group(0), sug)
+            elif art.lower() == 'an' and not starts_vowel and not nxt[0].isupper():
+                sug = ('A' if art == 'An' else 'a') + masked[m.end(1):m.end()]
+                add(m.start(), m.end(), 'article', m.group(0), sug)
+    for needle, tag, rx in _RULES:
+        if needle not in lower:
+            continue
+        for m in rx.finditer(masked):
+            if not whole(m):
+                continue
+            g = m.group(0)
+            if tag == 'its_a':
+                add(m.start(), m.end(), 'its', g, "it's" + masked[m.start() + 3:m.end()])
+            elif tag == 'its_b':
+                add(m.start(), m.end(), 'its', g, 'its' + masked[m.start() + 4:m.end()])
+            elif tag == 'then':
+                add(m.start(), m.end(), 'then', g, m.group(1) + ' than')
+            elif tag == 'loose_a':
+                add(m.start(), m.end(), 'loose', g, m.group(1) + ' lose')
+            elif tag == 'loose_b':
+                add(m.start(), m.end(), 'loose', g, m.group(1) + ' loose')
+            elif tag == 'there_a':
+                add(m.start(), m.end(), 'there', g, 'there ' + m.group(1))
+            elif tag == 'there_b':
+                add(m.start(), m.end(), 'there', g, 'their ' + m.group(2))
+            elif tag == 'couldof':
+                add(m.start(), m.end(), 'couldof', g, m.group(1) + ' have')
+    for first, ph, rx in _HYPHEN:
+        if first not in lower:
+            continue
+        for m in rx.finditer(masked):
             if m.group(1).lower() in HY_PREV and m.group(3).lower() not in HY_NEXT_STOP:
                 add(m.start(2), m.end(2), 'hyphen', m.group(2), re.sub(r'\s+', '-', m.group(2)))
     return sorted(set(out))
+
+
+# ---- optional LanguageTool backend ---------------------------------------------------------------------------
+
+LT_CLI_NAMES = ('languagetool-commandline', 'languagetool')
+
+
+def lt_discover():
+    """The optional LanguageTool backend, found at run time, never required: ('cli', path), ('http', url) or None.
+    A command on PATH, or a server already listening on localhost whose URL is in TEXTFIX_LT_URL. textfix starts no
+    server, so it owns none to stop."""
+    for n in LT_CLI_NAMES:
+        p = shutil.which(n)
+        if p:
+            return ('cli', p)
+    url = os.environ.get('TEXTFIX_LT_URL', '')
+    if re.match(r'http://(localhost|127\.0\.0\.1)(:\d+)?(/|$)', url):
+        return ('http', url.rstrip('/'))
+    return None
+
+
+def lt_matches(backend, text):
+    """LanguageTool's matches for `text`: [{offset, length, replacement, category}]."""
+    kind, where = backend
+    if kind == 'cli':
+        r = subprocess.run([where, '-l', 'en-US', '--json', '-'], input=text, capture_output=True, text=True, timeout=1800)
+        if r.returncode != 0:
+            raise RuntimeError('%s exited %d: %s' % (where, r.returncode, r.stderr.strip()[:200]))
+        raw = r.stdout
+    else:
+        body = urllib.parse.urlencode({'language': 'en-US', 'text': text}).encode()
+        with urllib.request.urlopen(where + '/v2/check', body, timeout=1800) as resp:
+            raw = resp.read().decode('utf-8')
+    out = []
+    for m in json.loads(raw).get('matches', []):
+        reps = m.get('replacements') or []
+        out.append({'offset': m['offset'], 'length': m['length'], 'replacement': reps[0]['value'] if reps else '?',
+                    'category': (m.get('rule') or {}).get('category', {}).get('id', '')})
+    return out
+
+
+def lt_candidates(backend, lines):
+    """lines: [(file, line number, masked text)] -> raw candidate tuples like grammar rule hits (kind `lt`)."""
+    text, starts = '', []
+    for name, no, masked in lines:
+        starts.append(len(text))
+        text += masked.replace(MASK, ' ') + '\n'
+    import bisect
+    out = []
+    for m in lt_matches(backend, text):
+        if m['category'] == 'TYPOS':
+            continue
+        i = bisect.bisect_right(starts, m['offset']) - 1
+        name, no, masked = lines[i]
+        col = m['offset'] - starts[i]
+        word = masked[col:col + m['length']]
+        if len(word) != m['length'] or '\n' in word or MASK in word:
+            continue
+        out.append((name, no, col, 'lt', word, m['replacement']))
+    return out
 
 
 # ---- scan --------------------------------------------------------------------------------------------------
@@ -399,7 +485,9 @@ def tracked(repo):
 
 def scan_repo(repo):
     t0 = time.time()
-    LOG.info('grammar backend: rules (LanguageTool not used)')
+    backend = lt_discover()
+    LOG.info('grammar backend: rules%s', ' + LanguageTool (%s: %s)' % backend if backend else ' only (no LanguageTool found)')
+    lt_lines, reallines = [], {}
     wl = {w.lower() for w in load_list(repo, '.textfix-words')}
     ignore = load_list(repo, '.textfix-ignore')
     raw, skipped, nfiles = [], 0, 0
@@ -429,10 +517,21 @@ def scan_repo(repo):
             if no > len(real):
                 continue
             line = real[no - 1]
+            if backend:
+                lt_lines.append((name, no, masked))
+                reallines[(name, no)] = line
             for col, w in chunk_words(masked):
                 raw.append((name, no, col, 'spell', w, line, is_html))
             for col, end, kind, word, sug in grammar(masked):
                 raw.append((name, no, col, kind, word, line, is_html, sug))
+    lt_extra = []
+    if backend and lt_lines:
+        try:
+            lt_extra = lt_candidates(backend, lt_lines)
+        except Exception as e:  # noqa: BLE001 -- optional backend: log the route taken and carry on with the rules
+            LOG.error('LanguageTool backend %s failed (%s: %s); continuing on the rule set alone', backend, type(e).__name__, e)
+    for c in lt_extra:
+        raw.append((c[0], c[1], c[2], 'lt', c[4], reallines[(c[0], c[1])], False, c[5]))
     sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl})
     out, seen = [], set()
     for r in raw:
