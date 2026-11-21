@@ -270,6 +270,47 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.read('a.md'), 'first line\nThis has a teh slip, edited.\n')
         self.assertEqual(self.read('b.md'), 'And the other.\n')
 
+    def grammar_repo(self):
+        repo = spell(self.t.name + '/g', {'a.md': 'we want to to go\nsecond line\n'})
+        tsv = os.path.join(self.t.name, 'g.tsv')
+        r = run('scan', '--repo', repo, '--tsv', tsv)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return repo, tsv
+
+    def decided(self, tsv, action):
+        out = tsv + '.dec'
+        with open(tsv) as f, open(out, 'w') as g:
+            for ln in f:
+                g.write(ln if ln.startswith('#') else action + ln[ln.index('\t'):])
+        return out
+
+    def test_word_on_a_grammar_row_is_refused_by_name(self):
+        repo, tsv = self.grammar_repo()
+        r = run('apply', '--repo', repo, self.decided(tsv, 'word'))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('a.md:1', r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(repo, '.textfix-words')))
+
+    def test_except_exempts_one_line_and_lapses_when_it_changes(self):
+        repo, tsv = self.grammar_repo()
+        r = run('apply', '--repo', repo, self.decided(tsv, 'except'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('to to', open(os.path.join(repo, '.textfix-except')).read())
+        r = run('scan', '--repo', repo)
+        self.assertNotIn('to to', r.stdout)
+        write(repo, 'a.md', 'we want to to go now\nsecond line\n')
+        git(repo, 'commit', '-qam', 'edit')
+        r = run('scan', '--repo', repo)
+        self.assertIn('a.md:1: doubled: to to', r.stdout)
+
+    def test_except_on_a_spelling_row_is_refused(self):
+        repo = spell(self.t.name + '/s', {'a.md': 'the teh word\n'})
+        tsv = os.path.join(self.t.name, 's.tsv')
+        run('scan', '--repo', repo, '--tsv', tsv)
+        r = run('apply', '--repo', repo, self.decided(tsv, 'except'))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(repo, '.textfix-except')))
+
     def test_unknown_argument_prints_help_no_side_effect(self):
         r = run('scan', '--repo', self.repo, '--bogus')
         self.assertNotEqual(r.returncode, 0)

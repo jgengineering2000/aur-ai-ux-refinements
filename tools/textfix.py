@@ -11,11 +11,12 @@ non-prose character replaced by NUL, so a column in it is a column in the file. 
 word, suggestion) where kind is `spell` (aspell en_US, first suggestion, word not in W_R) or one of the grammar
 rules G. W_R = the lines of R/.textfix-words (terms, names, units; grammar phrases the project keeps). Paths
 matching R/.textfix-ignore (fnmatch, one per line) are not read. A decision is (action, candidate, hash(line)) with
-action in fix|word|ask; apply changes f[line][col:col+|word|] to suggestion only if action = fix, f was clean at
+action in fix|word|except|ask; apply changes f[line][col:col+|word|] to suggestion only if action = fix, f was clean at
 the start of the run, and hash(line) equals the hash at scan time.
 
     textfix.py scan  --repo DIR [--tsv FILE]        candidates on stdout, then a count per word; TSV skeleton to FILE
-    textfix.py apply --repo DIR DECISIONS           apply `fix` rows, add `word` rows to .textfix-words
+    textfix.py apply --repo DIR DECISIONS           apply `fix` rows; `word` (spelling only) extends .textfix-words;
+                                                    `except` (grammar only) exempts one line in .textfix-except, until it changes
 """
 import argparse, ast, fnmatch, hashlib, html.parser, io, json, logging, os, re, shutil, subprocess, sys, time, tokenize, urllib.parse, urllib.request
 
@@ -497,6 +498,7 @@ def scan_repo(repo):
     lt_lines, reallines = [], {}
     wl = {w.lower() for w in load_list(repo, '.textfix-words')}
     ignore = load_list(repo, '.textfix-ignore')
+    excepts = {tuple(l.split('\t')) for l in load_list(repo, '.textfix-except')}
     raw, skipped, nfiles = [], 0, 0
     for name in tracked(repo):
         if any(fnmatch.fnmatch(name, pat) for pat in ignore):
@@ -551,7 +553,7 @@ def scan_repo(repo):
                 continue
             s = sug[word]
         else:
-            if word.lower() in wl:
+            if word.lower() in wl or (name, str(no), sha(line), kind, word) in excepts:
                 continue
             s = r[7]
         if is_html:
@@ -661,6 +663,18 @@ def cmd_apply(a):
             with open(path, 'w', encoding='utf-8', newline='') as f:
                 f.write('\n'.join(lines))
             touched.append(name)
+    refused_rows = 0
+    for r in rows:
+        if (r['action'] == 'word' and r['kind'] != 'spell') or (r['action'] == 'except' and r['kind'] == 'spell'):
+            LOG.error('%s:%d: %r row for a %s candidate (%r) refused: `word` is for spelling only (a grammar phrase would be '
+                      'exempt everywhere), `except` is for one deliberate grammar line', r['file'], r['line'], r['action'], r['kind'], r['word'])
+            refused_rows += 1
+    rows = [r for r in rows if not ((r['action'] == 'word' and r['kind'] != 'spell') or (r['action'] == 'except' and r['kind'] == 'spell'))]
+    exc = sorted({'\t'.join([r['file'], str(r['line']), r['hash'], r['kind'], r['word']]) for r in rows if r['action'] == 'except'})
+    if exc:
+        have = load_list(a.repo, '.textfix-except')
+        with open(os.path.join(a.repo, '.textfix-except'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(sorted(set(have) | set(exc))) + '\n')
     added = sorted({r['word'].lower() for r in rows if r['action'] == 'word'})
     if added:
         have = load_list(a.repo, '.textfix-words')
@@ -673,7 +687,7 @@ def cmd_apply(a):
           % (done, len(touched), len(added), changed, ', '.join(sorted(refused)) or 'none'))
     LOG.info('apply %s: %d replacements, %d files, %d words, %d changed-line refusals, %d dirty files, %.1fs',
              os.path.basename(a.repo), done, len(touched), len(added), changed, len(refused), time.time() - t0)
-    return 3 if (refused or changed) else 0
+    return 3 if (refused or changed or refused_rows) else 0
 
 
 def main(argv):
