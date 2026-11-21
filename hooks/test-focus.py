@@ -720,11 +720,11 @@ def main():
         check(r["rc"] == 1 and "absolute" in r["err"], "an absolute path as a source is refused", r)
         # corrected quotes: spelling and grammar slips are accepted and listed; a change of meaning is refused
         (f.repo / "docs" / "slips.md").write_text(
-            "is can be labels here\n"
-            "because Its the aggragation of it\n"
-            "do this if not adequetly addressed now\n"
-            "you should be created a code entity today\n"
-            "do it seperately and a LLM managed way\n"
+            "is can be sorted here\n"
+            "since Its the colection of it\n"
+            "do this if not proparly resolved now\n"
+            "you should be painted a small fence today\n"
+            "do it quikly and a HTTP managed way\n"
             "the owner rejected the plan\n"
             "it is working fine\n"
             "it is not working fine\n"
@@ -733,12 +733,12 @@ def main():
         def slip(q, n):
             return chk(((q, "docs/slips.md:{}".format(n)),))
         for q, n, shown, name in (
-                ("it can be labels", 1, "is -> it", "a slip in a function word"),
-                (", because it's the aggregation", 2, "aggragation -> aggregation", "an apostrophe and a spelling slip"),
-                ("if it is not adequately addressed", 3, "adequetly -> adequately", "inserted function words and a spelling slip"),
-                ("you should be creating a code entity", 4, "created -> creating", "an inflection"),
-                ("separately", 5, "seperately -> separately", "a one-word spelling fix"),
-                ("an LLM-managed", 5, "a -> an", "an article and a hyphen")):
+                ("it can be sorted", 1, "is -> it", "a slip in a function word"),
+                (", since it's the collection", 2, "colection -> collection", "an apostrophe and a spelling slip"),
+                ("if it is not properly resolved", 3, "proparly -> properly", "inserted function words and a spelling slip"),
+                ("you should be painting a small fence", 4, "painted -> painting", "an inflection"),
+                ("quickly", 5, "quikly -> quickly", "a one-word spelling fix"),
+                ("an HTTP-managed", 5, "a -> an", "an article and a hyphen")):
             r = slip(q, n)
             check(r["rc"] == 0 and "corrections" in r["out"] and shown in r["out"], "corrected quote passes and lists its correction: " + name, r)
         for q, n, name in (
