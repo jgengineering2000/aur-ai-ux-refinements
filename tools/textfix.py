@@ -306,10 +306,10 @@ def aspell_suggest(ws):
 # ---- grammar -----------------------------------------------------------------------------------------------
 
 W = r"[A-Za-z]+(?:'[A-Za-z]+)?"
-CONSONANT_SOUND = ('uni', 'use', 'usu', 'uti', 'uri', 'url', 'utf', 'usb', 'uuid', 'eu', 'one', 'once', 'ubiq', 'ura', 'ure', 'ute', 'usa')
+CONSONANT_SOUND = ('unit', 'uniq', 'union', 'unif', 'univ', 'unic', 'unil', 'unis', 'unipo', 'unimo', 'unidi', 'unix', 'use', 'usu', 'uti', 'uri', 'url', 'utf', 'usb', 'uuid', 'eu', 'one', 'once', 'ubiq', 'ura', 'ure', 'ute', 'usa')
 SILENT_H = ('hour', 'honest', 'honor', 'honour', 'heir')
-A_STOP = {'and', 'are', 'any', 'as', 'at', 'is', 'in', 'if', 'of', 'on', 'to', 'it', 'its', 'or', 'out', 'our', 'into', 'onto', 'else', 'each', 'all', 'but'}
-ITS_BEFORE_CONTRACTION = ('a', 'an', 'the', 'not', 'been', 'being', 'easy', 'hard', 'possible', 'likely', 'worth')
+A_STOP = {'along', 'only', 'about', 'against', 'also', 'unless', 'off', 'over', 'under', 'upon', 'after', 'above', 'across', 'among', 'around', 'always', 'and', 'are', 'any', 'as', 'at', 'is', 'in', 'if', 'of', 'on', 'to', 'it', 'its', 'or', 'out', 'our', 'into', 'onto', 'else', 'each', 'all', 'but'}
+ITS_BEFORE_CONTRACTION = ('a', 'an', 'the', 'not', 'been')
 ITS_NOUN = ('own', 'value', 'name', 'size', 'type', 'parent', 'children', 'contents', 'owner', 'purpose', 'length', 'width', 'height', 'path')
 THAN_BEFORE = ('more', 'less', 'better', 'worse', 'larger', 'smaller', 'greater', 'fewer', 'higher', 'lower', 'bigger', 'faster', 'slower', 'rather', 'other', 'older', 'newer', 'longer', 'shorter')
 HYPHEN_PHRASES = ['well known', 'real world', 'single threaded', 'multi threaded', 'case insensitive', 'case sensitive',
@@ -335,7 +335,7 @@ _DOUBLED = _rx(r'\b(' + W + r')\s+\1\b')
 _ARTICLE = _rx(r'\b(an?)\s+(' + W + r')\b')
 # (needle that must occur in the lowercased line, kind, compiled pattern); the needle is a cheap pre-filter.
 _RULES = [
-    ('its ', 'its_a', _rx(r"\bits\s+(" + '|'.join(ITS_BEFORE_CONTRACTION) + r")\b")),
+    ('its ', 'its_a', _rx(r"\b[Ii]ts\s+(" + '|'.join(ITS_BEFORE_CONTRACTION) + r")\b", 0)),
     ("it's", 'its_b', _rx(r"\bit's\s+(" + '|'.join(ITS_NOUN) + r")\b")),
     ('then', 'then', _rx(r'\b(' + '|'.join(THAN_BEFORE) + r')\s+then\b')),
     ('loose', 'loose_a', _rx(r"\b(to|will|would|could|can|might|must|should|never|won't|cannot)\s+loose\b")),
@@ -365,8 +365,8 @@ def grammar(masked):
         return out
     for m in _DOUBLED.finditer(masked):
         a, b = m.group(0).split()[0], m.group(0).split()[-1]
-        if a != b and (a.isupper() or b.isupper()):
-            continue  # "or OR": a keyword next to the same word in capitals is not a slip
+        if a != b or not re.fullmatch(r'\S+ \S+', m.group(0)):
+            continue  # "or OR", "See see": different case; "solve   solve": aligned columns; neither is a slip
         if whole(m) and m.group(1).lower() not in ('had', 'that') and len(m.group(1)) >= 2 and m.group(1).isalpha():
             add(m.start(), m.end(), 'doubled', m.group(0), m.group(1))
     if ' a' in lower or 'a ' in lower:
@@ -376,19 +376,17 @@ def grammar(masked):
             art, nxt = m.group(1), m.group(2)
             nl = nxt.lower()
             before = masked[:m.start()].rstrip()
-            if art[0] == 'A' and before and before[-1] not in '.!?:"' and not re.fullmatch(r'[-*+>]|\d+[.)]', before.split()[-1]):
-                continue  # a capital A inside a sentence is a label ("Deliverable A item"), not an article
+            if art[0] == 'A':
+                continue  # a capital A is a label far more often than an article ("Deliverable A item", "A against B")
             if nxt.isupper() or len(nxt) < 3 or nl in A_STOP:
                 continue
             starts_vowel = nl[0] in 'aeiou' and not nl.startswith(CONSONANT_SOUND)
             starts_vowel = starts_vowel or nl.startswith(SILENT_H)
             if art.lower() == 'a' and starts_vowel:
-                if art == 'A' and not nxt.islower():
-                    continue
-                sug = ('An' if art == 'A' else 'an') + masked[m.end(1):m.end()]
+                sug = 'an' + masked[m.end(1):m.end()]
                 add(m.start(), m.end(), 'article', m.group(0), sug)
             elif art.lower() == 'an' and not starts_vowel and not nxt[0].isupper():
-                sug = ('A' if art == 'An' else 'a') + masked[m.end(1):m.end()]
+                sug = 'a' + masked[m.end(1):m.end()]
                 add(m.start(), m.end(), 'article', m.group(0), sug)
     for needle, tag, rx in _RULES:
         if needle not in lower:
@@ -538,7 +536,10 @@ def scan_repo(repo):
             LOG.error('LanguageTool backend %s failed (%s: %s); continuing on the rule set alone', backend, type(e).__name__, e)
     for c in lt_extra:
         raw.append((c[0], c[1], c[2], 'lt', c[4], reallines[(c[0], c[1])], False, c[5]))
-    sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl})
+    # an article is judged only before a real word: "an mtime" names a thing spoken by its letters
+    nxt_words = {r[4].split()[1] for r in raw if r[3] == 'article'}
+    sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl} | nxt_words)
+    raw = [r for r in raw if r[3] != 'article' or r[4].split()[1] not in sug]
     out, seen = [], set()
     for r in raw:
         name, no, col, kind, word, line, is_html = r[:7]
