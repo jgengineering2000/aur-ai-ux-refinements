@@ -750,7 +750,9 @@ avoid asking. **The corrections are a delegate's, made through the tool**
 Sonnet in a delegate using Python tools to clean up the entire codebase and
 documentation and design" — code comments, docs and design alike. The
 supervisor never corrects by hand: it briefs, rules on what could be read two
-ways, and verifies.
+ways, and verifies. **Spelling is American English everywhere** (owner
+2026-11-21), the owner's quotes included; a proper name or a published title
+keeps its own spelling.
 
 ## AI-Authored Documents
 
