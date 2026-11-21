@@ -16,7 +16,8 @@ the start of the run, and hash(line) equals the hash at scan time.
 
     textfix.py scan  --repo DIR [--tsv FILE]        candidates on stdout, then a count per word; TSV skeleton to FILE
     textfix.py apply --repo DIR DECISIONS           apply `fix` rows; `word` (spelling only) extends .textfix-words;
-                                                    `except` (grammar only) exempts one line in .textfix-except, until it changes
+                                                    `except` exempts one line in .textfix-except (a deliberate grammar case, or a proper name
+                                                    or title keeping its own spelling), until the line changes
 """
 import argparse, ast, fnmatch, hashlib, html.parser, io, json, logging, os, re, shutil, subprocess, sys, time, tokenize, urllib.parse, urllib.request
 
@@ -551,6 +552,8 @@ def scan_repo(repo):
         if kind == 'spell':
             if word.lower() in wl or word.lower().removesuffix("'s") in wl or word not in sug:
                 continue
+            if (name, str(no), sha(line), kind, word) in excepts:
+                continue
             s = sug[word]
         else:
             if word.lower() in wl or (name, str(no), sha(line), kind, word) in excepts:
@@ -665,11 +668,11 @@ def cmd_apply(a):
             touched.append(name)
     refused_rows = 0
     for r in rows:
-        if (r['action'] == 'word' and r['kind'] != 'spell') or (r['action'] == 'except' and r['kind'] == 'spell'):
+        if r['action'] == 'word' and r['kind'] != 'spell':
             LOG.error('%s:%d: %r row for a %s candidate (%r) refused: `word` is for spelling only (a grammar phrase would be '
-                      'exempt everywhere), `except` is for one deliberate grammar line', r['file'], r['line'], r['action'], r['kind'], r['word'])
+                      'exempt everywhere); `except` exempts one line', r['file'], r['line'], r['action'], r['kind'], r['word'])
             refused_rows += 1
-    rows = [r for r in rows if not ((r['action'] == 'word' and r['kind'] != 'spell') or (r['action'] == 'except' and r['kind'] == 'spell'))]
+    rows = [r for r in rows if not (r['action'] == 'word' and r['kind'] != 'spell')]
     exc = sorted({'\t'.join([r['file'], str(r['line']), r['hash'], r['kind'], r['word']]) for r in rows if r['action'] == 'except'})
     if exc:
         have = load_list(a.repo, '.textfix-except')

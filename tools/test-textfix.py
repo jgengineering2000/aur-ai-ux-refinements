@@ -303,13 +303,20 @@ class Apply(unittest.TestCase):
         r = run('scan', '--repo', repo)
         self.assertIn('a.md:1: doubled: to to', r.stdout)
 
-    def test_except_on_a_spelling_row_is_refused(self):
-        repo = spell(self.t.name + '/s', {'a.md': 'the teh word\n'})
+    def test_except_exempts_one_spelling_line_not_the_word(self):
+        repo = spell(self.t.name + '/s', {'a.md': 'the teh word\nanother teh line\n'})
         tsv = os.path.join(self.t.name, 's.tsv')
         run('scan', '--repo', repo, '--tsv', tsv)
-        r = run('apply', '--repo', repo, self.decided(tsv, 'except'))
-        self.assertNotEqual(r.returncode, 0)
-        self.assertFalse(os.path.exists(os.path.join(repo, '.textfix-except')))
+        out = tsv + '.dec'
+        with open(tsv) as f, open(out, 'w') as g:
+            for ln in f:
+                p = ln.split('\t')
+                g.write(ln if ln.startswith('#') else ('except' if p[2] == '1' else 'ask') + ln[ln.index('\t'):])
+        r = run('apply', '--repo', repo, out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = run('scan', '--repo', repo).stdout
+        self.assertNotIn('a.md:1:', got)
+        self.assertIn('a.md:2: spell: teh', got)
 
     def test_unknown_argument_prints_help_no_side_effect(self):
         r = run('scan', '--repo', self.repo, '--bogus')
