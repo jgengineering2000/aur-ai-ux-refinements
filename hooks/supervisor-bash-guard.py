@@ -43,7 +43,7 @@ FAILURE MODE. Malformed input or an internal error exits 0 (a guard that wedges
 the session is worse than one that lapses) but says so on stderr and in the log.
 
 Exit codes: 0 allow, 2 refuse (blocks the tool call; stderr goes to the model),
-64 bad invocation (P14: an unrecognised argument runs nothing).
+64 bad invocation (P14: an unrecognized argument runs nothing).
 """
 
 import json
@@ -71,8 +71,8 @@ STD_BIN_DIRS = ("/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin")
 # AUR's own tools, run through the shared root (under the user's home): committing, the
 # commit scan and the token measurement are the supervisor's work, and they are
 # reachable only as `python3 [-I] <shared root>/<tool>` - an exact path, so a
-# neighbouring script or `python3 -c` is not laundered by living near them. When
-# AUR_SHARE_ROOT relocates the root (aurshare.py honours it), that absolute path is accepted too.
+# neighboring script or `python3 -c` is not laundered by living near them. When
+# AUR_SHARE_ROOT relocates the root (aurshare.py honors it), that absolute path is accepted too.
 # ONE list: (path under the shared root, subcommands admitted or None for any arguments). focus.py
 # binds a goal file (the focus skill) and reads one transcript; it is admitted for four subcommands
 # only, and also reached as ~/.claude/focus.py (a symlink the installer makes to the same file).
@@ -212,7 +212,7 @@ def heredoc_subst_end(s, i):
 
 
 def scan(cmd):
-    """Split `cmd` on | || && ; & and newlines, honouring quotes. Returns
+    """Split `cmd` on | || && ; & and newlines, honoring quotes. Returns
     (list of Simple, list of (word, rule)). Redirections are consumed here:
     safe ones vanish, file-writing ones become violations."""
     cmds, viol = [], []

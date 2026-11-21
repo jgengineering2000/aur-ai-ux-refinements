@@ -5,7 +5,7 @@
 
 Reconstructing what the owner actually asked across a chain of sessions is a
 recurring need -- it was done by hand once for a washout investigation and
-crystallised so transcripts are not mined manually (PROCESS §1).
+crystallized so transcripts are not mined manually (PROCESS §1).
 
 Delegates owner attribution and harness-scaffolding stripping to `transcript`
 (`transcript.owner_items`) so every transcript reader applies one definition.

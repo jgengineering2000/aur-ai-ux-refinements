@@ -14,9 +14,9 @@ codebase":
   end to end — not greps, not excerpts. A sampling audit reports ~15% and gives
   false confidence; the fan-out reads 100%.
 - **A single shared rubric** across all agents so findings are comparable:
-  correctness, optimisation (buffer reuse, syscall/context consolidation — standing
+  correctness, optimization (buffer reuse, syscall/context consolidation — standing
   lenses on every audit), hoisting (within and across modules),
-  exception/error-handling normalisation (against claude_master P10 — leveled
+  exception/error-handling normalization (against claude_master P10 — leveled
   output + full-context messages), code quality, and the mechanical lint baseline
   (captured once, up front, as ground truth).
 - **Stable finding IDs and severities** (P1 correctness, P2 perf/hoist, P3
@@ -42,13 +42,13 @@ GUI), trace the real deployed process and flag:
 - **long-latency calls** — duration outliers.
 
 Capture with **full fork/thread following, buffer contents, and per-call latency +
-timestamps**. Crystallise this analysis into a tool (PROCESS §1) rather than
+timestamps**. Crystallize this analysis into a tool (PROCESS §1) rather than
 re-reasoning it each run. Tracing an already-running process is read-only and safe;
 never *start* a session-fatal component to trace it — attach to the one already up.
 
 ### Two co-equal detection axes — the tool-scan is only half the audit
 
-A crystallised miner encodes **known-shape** anomalies; it cannot flag the pattern
+A crystallized miner encodes **known-shape** anomalies; it cannot flag the pattern
 no one thought to encode. So every trace/log/valgrind-mining audit runs **both**
 axes, weighted equally:
 
@@ -88,7 +88,7 @@ stages:
    (P9).
 4. **A trap that ALWAYS restores** the running instance, so a failed or interrupted
    run never strands the resource.
-5. **Mine the output with the crystallised script** (§1/§3), then reason over
+5. **Mine the output with the crystallized script** (§1/§3), then reason over
    findings.
 
 The harness *is* the method; "a few commands by hand" is how a guardrail gets

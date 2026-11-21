@@ -265,7 +265,7 @@ def check_settings_merge(report, tmp):
            "an existing env.CLAUDE_CODE_AUTO_COMPACT_WINDOW is kept, reported as the user's own",
            f"code={code} env={s.get('env')}")
 
-    # An equivalent hook written another way is recognised, not doubled.
+    # An equivalent hook written another way is recognized, not doubled.
     fx = Fixture(tmp / "equiv")
     fx.claude.mkdir()
     (fx.claude / "settings.json").write_text(json.dumps({"hooks": {"UserPromptSubmit": [
@@ -510,7 +510,7 @@ def check_authority(report):
            "agents/delegate.md frontmatter: name delegate, model sonnet, omitClaudeMd true, the five tools", str(fm))
     # Generic means it names no project this machine knows (the registry is the
     # list of them; none is spelled out here) and none of their hazards.
-    # AUR itself is recognised by its repository, not its path: a lab is a linked worktree of it.
+    # AUR itself is recognized by its repository, not its path: a lab is a linked worktree of it.
     common = subprocess.run(["git", "-C", str(AUR), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             capture_output=True, text=True).stdout.strip()
     this_repo = {AUR, Path(common).parent} if common else {AUR}

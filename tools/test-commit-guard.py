@@ -69,8 +69,8 @@ CASES = [
     ("alice" + "@" + "mail.service.com", 1, "subdomain after .service stays flagged"),
     ("bob" + "@" + "ubuntu.com.example.org", 1, "subdomain after ubuntu.com stays flagged"),
     # Private IPv4 (owner ruling 2026-10-28, second): four parts exactly; not
-    # counted when a neighbour is a double quote or semicolon, or a period
-    # follows. Every other neighbour counts. {A} 10/8, {B} 172.16/12,
+    # counted when a neighbor is a double quote or semicolon, or a period
+    # follows. Every other neighbor counts. {A} 10/8, {B} 172.16/12,
     # {C} 192.168/16, {Q1}/{Q2} clause numbers, filled in at run time.
     ("{A}", 1, "10/8 alone on the line"),
     ("{B}", 1, "172.16/12 alone on the line"),
@@ -118,7 +118,7 @@ CASES = [
     ("See clause {Q1}./{Q2}.", 0, "two clause numbers, period after each"),
     ('a quoted "clause {Q2}"', 0, "clause number in double quotes"),
     # Third ruling: a number that is the whole content of a matching bracket
-    # pair is excluded; beside anything else inside a pair, the neighbours decide.
+    # pair is excluded; beside anything else inside a pair, the neighbors decide.
     ("({A})", 0, "whole content of parentheses"),
     ("{{{A}}}", 0, "whole content of braces"),
     ("[{A}]", 0, "whole content of brackets"),

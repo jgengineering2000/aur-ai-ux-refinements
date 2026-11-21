@@ -36,14 +36,14 @@ workers' tokens are the bulk of the spend.
   construction — if the supervisor's own context is filling with work
   product, a delegation was skipped.
 - **The default delegate is the mid model (e.g. Sonnet), effort 2–3,
-  extended thinking off** — locked-plan mechanical work, driving crystallised tools
+  extended thinking off** — locked-plan mechanical work, driving crystallized tools
   (PROCESS §1). Owner ruling 2026-09-05: Sonnet is the default, Opus is
   the escalation rung, not the default.
 - **The second-tier model (e.g. Opus), effort ~4, extended thinking on, for a step
   only** — where a Sonnet result has failed verification once (the
   escalation rule below), or where the supervisor judges up front that the
   step genuinely needs thought (design, integration, re-creating a lost
-  tool from evidence). The judgement is made per step, never per session.
+  tool from evidence). The judgment is made per step, never per session.
 - **Rote extraction, reporting, distillation:** the lightest model.
 - **Escalation rule:** a delegate whose output fails verification ONCE is
   escalated one rung, not retried at the same rung with a longer prompt.
@@ -181,8 +181,8 @@ as a policy fork instead of fixing the content.
 
 One brief per delegated task, **in the repo**, compact and self-contained — never
 re-derived per spawn (PROCESS §1: the second derivation is the signal to
-crystallise). The brief states: the deliverable (files/commits), the
-verification the supervisor will run (a crystallised script where one
+crystallize). The brief states: the deliverable (files/commits), the
+verification the supervisor will run (a crystallized script where one
 exists), the boundaries (what is out of scope, what must not be touched),
 and the escalation trigger. The supervisor verifies against the real
 artifact (P9), never against the delegate's report of it.

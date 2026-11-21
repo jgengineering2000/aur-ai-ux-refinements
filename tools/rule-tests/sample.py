@@ -17,7 +17,7 @@ Each excerpt carries the owner message it answered, in `asked`, or null where it
 followed a tool call rather than a request. Without that field rule 1 could not
 be graded at all: whether a response acknowledged the request is not a property
 of the response, and a grader shown only the reply can never flag a missing
-acknowledgement — which is how the rule scored 10/10 while sitting at zero.
+acknowledgment — which is how the rule scored 10/10 while sitting at zero.
 
 Usage:
     sample.py [--projects GLOB] [--since YYYY-MM-DD] [--count N] [--seed N]

@@ -31,7 +31,7 @@ reprint no Stop has judged yet: the newest one after the owner's last message wh
 pass over the transcript. A session whose process is gone (pid missing or its starttime differs) is pruned.
 
 CLI.  focus.py bind GOAL.md...  | unbind | show [session] | owner SESSION | check GOAL.md | prune | --help
-Exit: 0 ok, 1 refused, 64 bad invocation (an unrecognised argument runs nothing).
+Exit: 0 ok, 1 refused, 64 bad invocation (an unrecognized argument runs nothing).
 Log: ${XDG_STATE_HOME:-~/.local/state}/aur/focus.log, one line per decision that changes something or refuses (a
 PostToolUse that does nothing is not logged): ts, level, session, event, rule and the values compared.
 """

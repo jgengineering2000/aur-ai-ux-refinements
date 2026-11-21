@@ -9,7 +9,7 @@ of a session file: what the owner actually said, and which assistant text was
 the first answer to it. Getting that wrong is not a rounding error. A tool
 result is recorded as a `"user"` record, so a reader that trusts the record
 type alone believes a request arrives after every tool call, and then scores
-acknowledgement against a denominator of turns where no request existed. The
+acknowledgment against a denominator of turns where no request existed. The
 filter lives here once so two instruments cannot drift into disagreeing about
 what a request is.
 """
@@ -25,7 +25,7 @@ import re
 # `task-notification` is the one that hides, and it is the largest: 766 records
 # in this corpus BEGIN with one, so a filter that keeps them counts a request as
 # having arrived every time a background job reported in, and then scores the
-# acknowledgement that was never owed. It was caught by reading a sampled draw,
+# acknowledgment that was never owed. It was caught by reading a sampled draw,
 # where three of nine "requests" turned out to be a Monitor reporting an exit
 # code — which is why the draw is read and not merely counted.
 NOISE = re.compile(
@@ -134,7 +134,7 @@ def turns(path):
     Each reply carries `answers`: the ask it is the FIRST assistant text after,
     or None. Only the first qualifies, because rule 1 fires when a request
     arrives — an assistant turn resuming after its own tool call is not a
-    request arriving, and counting it as one is what made the acknowledgement
+    request arriving, and counting it as one is what made the acknowledgment
     rate uninterpretable.
     """
     try:

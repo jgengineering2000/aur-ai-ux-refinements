@@ -16,8 +16,8 @@ transcript, `S`=skill, `N`=new/never written down.
 | # | Atom | Src |
 |---|---|---|
 | A1 | The owner's attention is the scarcest resource in the project. | M |
-| A2 | Minimising the attention cost of one correct decision outranks reducing the number of turns. | M |
-| A3 | Minimising attention cost outranks minimising token count. | M |
+| A2 | Minimizing the attention cost of one correct decision outranks reducing the number of turns. | M |
+| A3 | Minimizing attention cost outranks minimizing token count. | M |
 | A4 | A turn saved by removing structure has spent attention to buy tokens. | M |
 | A4b | That trade is forbidden. | M |
 | A5 | Interactions are reduced only to serve the owner's clarity, never as an end in itself. | M |
@@ -143,7 +143,7 @@ transcript, `S`=skill, `N`=new/never written down.
 | H7 | State what happens instead. | M |
 | H8 | State why it happens. | M |
 | H9 | State the intended solution. | M |
-| H10 | State the new behaviour afterwards. | M |
+| H10 | State the new behavior afterwards. | M |
 | H11 | Before→After is the compressed form of the same framing. | M |
 | H12 | Internals-only framing without a user anchor is rejected. | M |
 | H13 | Every problem description carries its failure case. | Q |

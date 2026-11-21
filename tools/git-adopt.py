@@ -23,7 +23,7 @@ them with it.
 
 So the question this tool asks of every path is the only one that matters —
 DOES THIS REGENERATE, AND FROM WHAT? — and it reports the answer rather than
-acting on it, because the residue is judgement.
+acting on it, because the residue is judgment.
 
     git-adopt.py <dir> [--write-gitignore] [--json]
 

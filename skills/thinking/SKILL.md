@@ -1,6 +1,6 @@
 ---
 name: thinking
-description: Read when you do not understand why something did or did not work — a missed prediction, a fix or change that failed its gate, a number you cannot explain, a line of work about to try "the next" approach after one failed — and before proposing a fix, experiment or design choice whose why you cannot state, or running a test that has a decision rule attached. The design written in mathematical symbols first (goal, progress and context grounded in it, every assumption a symbol, so a miss localises to the math or the implementation), the owner's scientific-method loop (the recursive why, written and audited; a proposal with expectations; an experiment that informs; back to the start on a miss), the checks that catch a test which cannot discriminate and a mechanism named too shallow, and when to reground with the literature or the architect.
+description: Read when you do not understand why something did or did not work — a missed prediction, a fix or change that failed its gate, a number you cannot explain, a line of work about to try "the next" approach after one failed — and before proposing a fix, experiment or design choice whose why you cannot state, or running a test that has a decision rule attached. The design written in mathematical symbols first (goal, progress and context grounded in it, every assumption a symbol, so a miss localizes to the math or the implementation), the owner's scientific-method loop (the recursive why, written and audited; a proposal with expectations; an experiment that informs; back to the start on a miss), the checks that catch a test which cannot discriminate and a mechanism named too shallow, and when to reground with the literature or the architect.
 ---
 
 # Thinking — the recursive why
@@ -41,7 +41,7 @@ idea/model is good then you fix it, you don't throw it out" (2026-10-13).
 > implementation is right then the math is the problem.
 
 - **Write the model before the chain.** The goal is a statement in the
-  model's symbols; progress is which terms are realised and exercised;
+  model's symbols; progress is which terms are realized and exercised;
   context is the variables the world supplies and their ranges. Prose
   that cannot be written this way names a gap in the design, not in the
   notation.
@@ -54,7 +54,7 @@ idea/model is good then you fix it, you don't throw it out" (2026-10-13).
   (the real corpus included). The implementation against the math: a
   fixture constructed from the model, where the code's output must equal
   the model's. Only once one side is shown right does the dichotomy
-  localise the fault; both sides can be wrong at once.
+  localize the fault; both sides can be wrong at once.
 
 Paid for the same day: a placement rule mapped one image onto another as
 `x_A = s ⊙ x_B + t`, with `s` taken from one fit assumption. Fixtures
@@ -128,7 +128,7 @@ start, the two missing variables are visible before any run.
 - **Compare like with like.** Two runs that keep different populations
   differ by the population as well as the change; pair on the same items
   before reading a difference.
-- **Read the definition before the behaviour.** A quantity's own formula,
+- **Read the definition before the behavior.** A quantity's own formula,
   its scale and its reach (a blur's radius against the structure it reads,
   a window against the period it holds) answers more whys than any run.
 

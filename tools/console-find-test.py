@@ -2,7 +2,7 @@
 """Functional gate for the Console Manager's in-pane search.
 
 Drives the REAL page served by the doc server in a real browser over the
-Chrome DevTools Protocol, because the search is DOM behaviour — hit wrapping,
+Chrome DevTools Protocol, because the search is DOM behavior — hit wrapping,
 scroll positioning, keystroke routing — and none of that is observable from a
 static read of the template. A headless load that merely parses proves the
 script has no syntax error; it does not prove the feature works.
@@ -42,7 +42,7 @@ BROWSER_READY_TIMEOUT = 20.0   # seconds to wait for the devtools endpoint
 
 
 # --------------------------------------------------------------------------
-# Argument handling. An unrecognised argument prints help and exits non-zero:
+# Argument handling. An unrecognized argument prints help and exits non-zero:
 # a test driver that silently reinterprets a typo as "no flag given" runs the
 # whole suite from a keystroke, and the operator's evidence that they were
 # understood is that the tool refuses what it did not understand.

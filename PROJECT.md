@@ -11,7 +11,7 @@ reviewable, annotatable, and version-controllable.
 ## Goals
 
 - **Reduce friction** in the Claude Code interface — less wasted space, less visual noise.
-- **Standardise prompt patterns** so recurring workflows (audits, releases, debug sessions)
+- **Standardize prompt patterns** so recurring workflows (audits, releases, debug sessions)
   produce consistent, navigable documents rather than ephemeral chat text.
 - **Make AI output durable** — HTML documents with annotation, timestamped, stored
   alongside the code they describe, readable by the AI in future sessions.

@@ -53,7 +53,7 @@ can lift is no gate; the owner edits the settings.
 
 WIRING. settings.json hooks.PreToolUse, matcher "Agent", timeout 30, command = this
 executable file (linked as ~/.claude/goal-gate.py by tokeneconomy.py).
-Exit codes: 0 allow, 2 deny, 64 bad invocation (an unrecognised argument runs nothing).
+Exit codes: 0 allow, 2 deny, 64 bad invocation (an unrecognized argument runs nothing).
 """
 
 import json

@@ -1,6 +1,6 @@
 ---
 name: refactor-rename
-description: Read BEFORE any cross-cutting rename or refactor — renaming a directory, symbol, brand or path across projects, moving assets between locations, or any mechanical edit spanning git repos, configuration, symlinks and generated output. Carries the pre-flight, the dry-run contract, the git behaviours that silently drop work, and the tooling.
+description: Read BEFORE any cross-cutting rename or refactor — renaming a directory, symbol, brand or path across projects, moving assets between locations, or any mechanical edit spanning git repos, configuration, symlinks and generated output. Carries the pre-flight, the dry-run contract, the git behaviors that silently drop work, and the tooling.
 ---
 
 # Cross-cutting rename and refactor
@@ -93,7 +93,7 @@ AUR checkout may not exist. The tools were addressed as `tools/…` here until
 - [ ] **Check prose, not just code.** Text replacement inside sentences produces
       "X is currently X" and rewrites historical statements into false ones.
 
-## 4 · Git behaviours that silently drop work
+## 4 · Git behaviors that silently drop work
 
 - [ ] **`git commit -- <paths>` commits WORKTREE state and ignores the index for
       those paths.** A staged `git rm --cached` deletion is silently dropped.

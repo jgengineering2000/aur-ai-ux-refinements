@@ -57,7 +57,7 @@ PATCHES = [
      "top:15px;left:1px}",
      "dot position left 9→1px"),
 
-    # Vertical line (::after): move from left:12px to left:4px (centred on dot)
+    # Vertical line (::after): move from left:12px to left:4px (centered on dot)
     ("top:0;bottom:0;left:12px}",
      "top:0;bottom:0;left:4px}",
      "vertical line left 12→4px"),
@@ -106,7 +106,7 @@ def patch_file(path):
 
 def main():
     # The accepted argument set, in one place: nothing but --help. An
-    # unrecognised token prints usage and exits 2 before any file is touched.
+    # unrecognized token prints usage and exits 2 before any file is touched.
     argparse.ArgumentParser(description=__doc__.strip().splitlines()[0]).parse_args()
 
     files = find_css_files()

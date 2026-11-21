@@ -595,7 +595,7 @@ impl Default for WorkSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedClass {
     /// No active user at all: whenever-you-can work. Background corpus scans,
-    /// characterisation, mining.
+    /// characterization, mining.
     Low,
     /// Somebody actively cares about the result. The default, and where the
     /// entire build system and test harness sit.
@@ -618,7 +618,7 @@ pub enum SchedClass {
 impl SchedClass {
     /// The class named by `AUR_BATCH_CLASS`, or `Normal`.
     ///
-    /// An unrecognised name is reported and then treated as `Normal` rather than
+    /// An unrecognized name is reported and then treated as `Normal` rather than
     /// refusing: this is read inside `rustc-gate` and `cc-gate`, which cargo
     /// invokes hundreds of times per build, and aborting the build over a
     /// scheduling hint would trade a whole build for a typo. Reporting keeps the
@@ -633,7 +633,7 @@ impl SchedClass {
     /// one both print as nothing). Treating that as a rejected token put a
     /// warning in front of every single compilation unit — hundreds per build,
     /// each one wrong. A variable set to nothing is how a shell says "no value";
-    /// only a non-empty token nobody recognises is a mistake worth naming.
+    /// only a non-empty token nobody recognizes is a mistake worth naming.
     pub fn from_env() -> SchedClass {
         match std::env::var("AUR_BATCH_CLASS") {
             Err(_) => SchedClass::Normal,
@@ -1205,13 +1205,13 @@ pub struct AdmitSpec<'a> {
     pub mode: Mode,
     pub class: SchedClass,
     /// Whether `AUR_GATE_OFF=1` bypasses the wait for THIS call site.
-    /// `rustc-gate`/`cc-gate` have always honoured it (hundreds of units per
+    /// `rustc-gate`/`cc-gate` have always honored it (hundreds of units per
     /// build, so an escape hatch matters); `aur-gate` never has — its own
     /// module doc never lists the knob, and it wraps a handful of whole
     /// stages rather than hundreds of units. Giving `aur-gate` the bypass
     /// now would be a CAPABILITY change, not a refactor — past this item's
     /// "structure and logging only" scope — so each caller states its own
-    /// existing behaviour explicitly instead of silently inheriting a new
+    /// existing behavior explicitly instead of silently inheriting a new
     /// one from the other two.
     pub allow_off: bool,
 }
@@ -2195,7 +2195,7 @@ mod tests {
 
     /// `AUR_GATE_OFF=1` bypasses the wait for a caller that opted in
     /// (`allow_off: true`, exactly `rustc-gate`/`cc-gate`'s existing
-    /// behaviour, now inside `admit` instead of hand-rolled per binary) —
+    /// behavior, now inside `admit` instead of hand-rolled per binary) —
     /// but the scheduling class is still applied, because it always was
     /// (both gates set nice UNCONDITIONALLY, outside the admission check).
     /// A spec with `allow_off: false` (`aur-gate`'s own, unchanged) ignores

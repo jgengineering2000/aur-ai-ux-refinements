@@ -14,7 +14,7 @@ paste document content into chat.
 Nothing here is project-specific. The document system — its locations, formats,
 links, tabs, capabilities and appearance — is defined once and inherited. A project
 that needs a different *value* sets it in `aur/server.config.json`; a project that
-appears to need different *behaviour* has found a gap in AUR, not a reason to fork the document system.
+appears to need different *behavior* has found a gap in AUR, not a reason to fork the document system.
 
 - `aur/` — server, launcher, config, port file (infrastructure). **Never
   `.claude/`**: that is the agent's own configuration, so writes there require a
@@ -76,7 +76,7 @@ appears to need different *behaviour* has found a gap in AUR, not a reason to fo
    per project — daemon directory, console registry, project name, one-shot
    prefixes, sysinfo binary, AI-context exclusions and pinned header links — live
    in `aur/server.config.json`, which is the project's and is tracked, beside
-   `aur/server.port` (runtime state). Change behaviour in AUR; change *this
+   `aur/server.port` (runtime state). Change behavior in AUR; change *this
    project's* values in the config.
    **Cross-project navigation:** the manifest header carries a menu of every
    registered project (`~/.local/aur/projects.tsv`), and clicking one starts its
@@ -108,10 +108,10 @@ Add `<link rel="stylesheet" href="/ann.css">` in `<head>`. Just before `</body>`
 <script src="/ann.js"></script>
 ```
 
-## Styling: link the theme, define no colours
+## Styling: link the theme, define no colors
 
 **A document never carries a palette.** Link `/doc.css` in `<head>` alongside
-`/ann.css`, and write no colour of your own — no hex literal, no named colour,
+`/ann.css`, and write no color of your own — no hex literal, no named color,
 no `:root` block. Everything comes from the shared sheet:
 
 ```html
@@ -120,7 +120,7 @@ no `:root` block. Everything comes from the shared sheet:
 ```
 
 Available: `--bg --panel --panel2 --ink --mut --line --accent --ok --warn --bad
---gen`. Use `var(--…)` for every colour you need, including inside a
+--gen`. Use `var(--…)` for every color you need, including inside a
 document-specific rule.
 
 This exists because the corpus reached **93 separate inline stylesheets across
@@ -130,7 +130,7 @@ prevented it because nothing was shared: `ann.css` styles the annotation widgets
 and never governed a document's own appearance. The cost was not ugliness, it was
 that no two documents could be read side by side.
 
-- **Structure is yours; colour is not.** Layout, spacing and any
+- **Structure is yours; color is not.** Layout, spacing and any
   document-specific component still belong in the page. `doc.css` deliberately
   contains no layout at all, because the same file is injected over documents
   written before it existed — repainting those is safe, relaying them out would
@@ -140,5 +140,5 @@ that no two documents could be read side by side.
   more specific than a bare element selector still wins locally — that is the
   accepted limit of a non-aggressive sheet, not a bug to route around.
 - **Changing the theme means editing `server/doc.css` in AUR**, once. If a
-  document needs a colour the palette lacks, that is a request to extend the
-  palette, never a licence to hardcode one.
+  document needs a color the palette lacks, that is a request to extend the
+  palette, never a license to hardcode one.

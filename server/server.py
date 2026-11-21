@@ -1352,7 +1352,7 @@ def console_transcript(projects: Path, uuid: str, after=0, cap=400):
             # The role is what the record CARRIES, not the envelope it arrived
             # in. Tool results come back inside `user` records — that is the
             # API's turn structure, not a claim about who spoke — so reading the
-            # envelope labelled them "You". On a real transcript that was 857
+            # envelope labeled them "You". On a real transcript that was 857
             # records against 378 the person actually wrote: more than two
             # thirds of everything attributed to the reader was a tool
             # answering.
@@ -1605,7 +1605,7 @@ def _registered(registry: Path, uuid: str):
 #   captured   what it printed on stdout/stderr, redirected into a file by
 #              whoever launched it — a shell, a service unit, a test harness.
 #              The daemon does not know the file exists.
-#   own log    the file the daemon opened for itself and writes its levelled
+#   own log    the file the daemon opened for itself and writes its leveled
 #              product log to.
 #
 # They are told apart by FILE DESCRIPTOR NUMBER, which is evidence rather than
@@ -1988,7 +1988,7 @@ def _daemon_rows(daemon_dir: Path, owned=frozenset(), registry: Path = None, dis
     Evidence wins where it exists and convention fills in behind it — a file a
     process holds open is attributed to that process and to nothing else, and
     only files no one holds are grouped by name. Rows are keyed on the
-    normalised identity so an evidence row and a convention row for one daemon
+    normalized identity so an evidence row and a convention row for one daemon
     merge, with a pid suffix when two live processes share a name: folding two
     processes onto one line would be a lie no column could correct.
     """
@@ -2085,7 +2085,7 @@ _cpu_lock = threading.Lock()
 #
 # A crash report is a one-shot artifact: written once by a tool that then exits,
 # never appended to. That is what makes it safe to cache forever on (mtime,
-# size) — the real directory holds ~495 of them totalling 121 MB, and reparsing
+# size) — the real directory holds ~495 of them totaling 121 MB, and reparsing
 # that on a ten-second poll would make the tab unusable.
 #
 # What can be read generically is the same for any project: name, size, age. The
@@ -2956,7 +2956,7 @@ def console_resolve(sid, *, tmp_root=None, projects=None, daemon_dir=None,
         # `stdout` is deliberately absent. It resolved to whichever task file
         # had the newest mtime, which made it re-point at a stale survivor the
         # moment a foreground command exited — in the field, a 157KB gate log
-        # from hours earlier, still labelled as the session's live output — and
+        # from hours earlier, still labeled as the session's live output — and
         # flap between two streams whenever two ran at once, resetting the
         # reader's offset on every flip. Per-command spool ids remove the
         # expression rather than patching around it, so the stream_key of a
@@ -3206,7 +3206,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # walks (`develop/<project>/`) is not a new assumption: every shared asset
     # in this doc system is a relative symlink that already depends on it.
     #
-    # Two layouts are recognised because AUR self-hosts from `server/`, while
+    # Two layouts are recognized because AUR self-hosts from `server/`, while
     # every installed project keeps its instance under `aur/`.
 
     @staticmethod
@@ -3873,7 +3873,7 @@ if __name__ == "__main__":
         """Remove the port file ONLY while it still names this instance.
 
         A departing server must not delete a live one's pointer. The window is
-        real and was observed here: an instance signalled at T finishes its
+        real and was observed here: an instance signaled at T finishes its
         teardown at T+n, by which time a successor has already bound a new port
         and written the file — and the unconditional unlink erased it, leaving
         a healthy server that nothing could find. The next visitor then starts
@@ -3955,7 +3955,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     finally:
-        # Every exit path, not just the signalled one: a sampler outliving the
+        # Every exit path, not just the signaled one: a sampler outliving the
         # server it feeds is an orphan nobody will reap (AUR P8).
         _SYSINFO_STREAM.stop()
         if _SPOOL is not None:

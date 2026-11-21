@@ -15,7 +15,7 @@
 # The two rules have DIFFERENT shapes and must not be conflated. Patent-IP is a
 # per-project CLASSIFICATION — a project is protected until explicitly released,
 # and the whitelist is that release. PII is a property of the content and admits
-# no authorised destination at all.
+# no authorized destination at all.
 #
 # So the whitelist exemption below covers rule 1 only. The 'router' remote and
 # local paths are exempt from it because they are a classified-private

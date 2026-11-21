@@ -60,7 +60,7 @@ HOME = os.path.expanduser("~")
 
 def scrub(text):
     """Home paths carry a username; the key file is local but PII has no
-    authorised destination, so it never enters the file in the first place."""
+    authorized destination, so it never enters the file in the first place."""
     return text.replace(HOME, "~") if text else text
 
 

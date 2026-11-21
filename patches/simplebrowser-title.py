@@ -45,8 +45,8 @@ from docinfra import SIMPLEBROWSER_CANDIDATES as CANDIDATES
 # The two parameter names are assigned by the minifier and are not stable: the
 # Antigravity build emits `show(t,e)` and the VS Code build `show(e,t)` — the
 # same source, renamed. A literal encoding one spelling reports "pattern not
-# found" on the other, which reads as "the extension changed its behaviour"
-# when nothing about the behaviour changed at all.
+# found" on the other, which reads as "the extension changed its behavior"
+# when nothing about the behavior changed at all.
 #
 # So capture the names and reuse them in the replacement. Backreferences make
 # the match self-consistent: \1 must be the argument passed to getHtml() and

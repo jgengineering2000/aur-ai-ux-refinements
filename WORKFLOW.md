@@ -125,9 +125,9 @@ See `templates/CLAUDE.md.template` for the full boilerplate to copy into a proje
 The manifest includes a row of chip buttons populated from the `PROMPTS` array in
 `manifest.html`. Clicking a chip copies the prompt text to the clipboard.
 
-To customise prompts for a project, edit the `PROMPTS` array in the project's
+To customize prompts for a project, edit the `PROMPTS` array in the project's
 `aur-docs/manifest.html`. The `PROMPTS.md` spec document defines the full
-optimised instruction set for each trigger phrase.
+optimized instruction set for each trigger phrase.
 
 ---
 

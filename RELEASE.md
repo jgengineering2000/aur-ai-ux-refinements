@@ -14,11 +14,11 @@ Current release series: **v2.x.x** (AUR restructure from v1 claude-ux-refined)
 
 ---
 
-## Release artefacts
+## Release artifacts
 
-Every release attaches three artefacts to the GitHub release:
+Every release attaches three artifacts to the GitHub release:
 
-| Artefact | Description |
+| Artifact | Description |
 |---|---|
 | `aur-installer` | Linux x86-64 self-contained binary (no Python required) |
 | `aur-refined-vX.Y.Z-source.zip` | Source archive for manual install on any platform |
@@ -73,7 +73,7 @@ spec, never `pyinstaller install-gui.py` with flags: the binary must carry
 patch scripts' hidden imports, and the spec is the one place that list is
 stated. `dist/` and `build/` are in `.gitignore` — do not commit the binary.
 
-Smoke-test the artefact before uploading it — it is the front door for every
+Smoke-test the artifact before uploading it — it is the front door for every
 Linux user and it runs in an environment (no Python, no checkout) that a source
 test never exercises:
 
@@ -133,7 +133,7 @@ EOF
 )"
 ```
 
-### 5. Upload artefacts
+### 5. Upload artifacts
 
 ```bash
 gh release upload vX.Y.Z \
@@ -158,7 +158,7 @@ gh release view vX.Y.Z --json assets --jq '.assets[].name'
 | macOS | PyInstaller on macOS; optionally a `.app` bundle via `py2app` |
 | Linux .deb | `fpm` or `dpkg-deb` wrapping the PyInstaller binary |
 
-Windows and macOS binaries will be added to releases as additional artefacts
+Windows and macOS binaries will be added to releases as additional artifacts
 using the same `gh release upload` step with platform-specific filenames
 (e.g. `aur-installer.exe`, `aur-installer-macos`).
 

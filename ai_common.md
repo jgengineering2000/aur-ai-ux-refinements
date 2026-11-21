@@ -41,7 +41,7 @@ that hides the defect instead of proving the fix.
 snapshots, ownership, transactions, response shapes) that preserves all
 within-unit invariants — not the smallest unit accessed together — because
 invariant-preservation is correctness and access-pattern decomposition is only
-optimisation. Before decomposing, ask: could field A's update ever need to be
+optimization. Before decomposing, ask: could field A's update ever need to be
 atomic with field B's? What synergies am I foreclosing? Corollary — hoist by
 semantic identity: when two sites perform the *same* conceptual operation, or one
 shared structure is inline-accessed at many sites (a high access-count is itself
@@ -50,7 +50,7 @@ load-bearing invariant can't fork across copies. Weigh overriding costs (a share
 single-read buffer, an immediate synchronous call context), minimize the helper's
 API surface, hoist genuine duplication only — never force unrelated sites through
 a false-common abstraction, never as license to rewrite working code. Corollary —
-**normalise by containment** (owner 2026-10-24): everything is Data, and a
+**normalize by containment** (owner 2026-10-24): everything is Data, and a
 Container is Data that holds Data, recursively; each has a type defined by a spec.
 A fact lives at the level whose spec defines it, state (byte order, encoding,
 base) flows down from the field that sets it to what it governs, and a type is
@@ -80,7 +80,7 @@ deterministic single-threaded core first; add concurrency only as a layer on top
 because a sequential bug reproduces on demand while a concurrency bug is a
 distribution that may surface once in thousands of runs. Corollaries: prefer
 concurrency models that preserve sequential reasoning (per-record locking);
-structure threading so the first steps are behaviour-preserving refactors verified
+structure threading so the first steps are behavior-preserving refactors verified
 green; establish the correct fast sequential ceiling before parallelising. A
 performance regression, or a cost pathological for the work done, is a defect on
 par with a correctness bug, never a tolerated tradeoff — keep an on-demand
@@ -113,9 +113,9 @@ handlers installed first. Tests rely on the owner's self-protection; fix
 robustness in the owner, not the caller.
 
 **9. Verify against the real artifact; the contract is not one client.** Prove
-behaviour on the actual deployment/canonical resource with the standard tools —
+behavior on the actual deployment/canonical resource with the standard tools —
 the standard interface (filesystem, API, CLI) is the contract and the primary GUI
-is one consumer — a behaviour that breaks a standard-tool consumer is a defect,
+is one consumer — a behavior that breaks a standard-tool consumer is a defect,
 not a specialization. Never fabricate a constraint to avoid an action; verify the
 real state and fix at the right layer. **Performance corollary: the syscall trace
 is the artifact** — a complexity claim is not evidence; a syscall scaling with
@@ -195,7 +195,7 @@ nice values** — and judges each reading against that field's own baseline
 is an alert carrying its evidence; a stall is named on the tick it appears,
 never at a timeout; a healthy hour costs nothing. Read it even when the job
 looks healthy: this class is invisible precisely when nothing is wrong with the
-work, and a one-line tick is the floor, never the monitor. The instrument is one crystallised sampler (PROCESS §1), not
+work, and a one-line tick is the floor, never the monitor. The instrument is one crystallized sampler (PROCESS §1), not
 an incantation retyped per session — retyping it drifts the field set between
 samples, which is how a comparison across two readings quietly stops being one.
 
@@ -229,7 +229,7 @@ spreads columns apart instead of packing them; (d) give each label group its
 **own** alignment context, so a long label in one group never sets the width of
 another.
 
-**14. An unrecognised argument never runs anything — it prints help and exits
+**14. An unrecognized argument never runs anything — it prints help and exits
 non-zero.** Applies to every executable in every language: CLI, script, harness,
 test driver, one-off tool. The failure this prevents is not a typo, it is a
 *silent reinterpretation*: a driver that collects `set(sys.argv[1:])` and asks
@@ -290,7 +290,7 @@ added the first time one is.
   is "fixed" in settings, appears to work, and returns. Treat a prompt that
   survives a correct-looking config change as a boundary, not a bug, and move the
   work out rather than widening the permission. When the boundary refuses an edit
-  the owner has already authorised, **say so and offer the one-step route first**:
+  the owner has already authorized, **say so and offer the one-step route first**:
   leaving auto mode for that one edit puts it to the owner as an approval prompt —
   never hand them a paste job for work they told you to do (owner 2026-10-15,
   after a hand-paste of a settings block went wrong and cost two more turns).
@@ -403,12 +403,12 @@ delete-it-all-and-start-over come bundled with it. Corollaries:
   is not making anything, it is doing something. Converting it is a category
   error. The test is who runs it and when, never what language it is in.
 
-**19. An asset whose licence you cannot establish is the USER'S, never the
+**19. An asset whose license you cannot establish is the USER'S, never the
 product's.** The test applies to the **asset**, not to the repository hosting it:
-code and data are routinely licensed apart, a package's headline licence is not a
+code and data are routinely licensed apart, a package's headline license is not a
 statement about everything inside it, and the honest upstreams say so out loud —
-one MIT-labelled library in this class disclaims its own published weights and
-ships a GPL-3 component besides. So where a licence is absent, opaque, or
+one MIT-labeled library in this class disclaims its own published weights and
+ships a GPL-3 component besides. So where a license is absent, opaque, or
 restricts *use* rather than only redistribution: the **user** acquires and
 installs it, the product **discovers a public interface** and uses it if present,
 the product is **fully functional without it**, and **nothing they provide is
@@ -419,7 +419,7 @@ advantage of.
 
 - **Verification does not retire the risk, so this is the posture for ALL such
   assets, not a fallback for the ones that fail.** The exposure sits *upstream of
-  the licence* — in provenance the publisher never disclosed — and no amount of
+  the license* — in provenance the publisher never disclosed — and no amount of
   reading LICENSE files reaches it. Ground this externally like everything in
   P15: Fedora's steering committee took the same question and could not settle
   whether model weights are code or content.
@@ -472,10 +472,10 @@ advantage of.
   (one almost always exists, across photography, broadcast, print,
   electronics and astronomical optics) or from us, because any other source
   of names lets our own implementation disagree with itself.
-  **The whole point is normalised, standardised names used consistently
+  **The whole point is normalized, standardized names used consistently
   across the corpus** (owner 2026-11-01): a term in public use independent of
   the reference (a standard, the maker's own manuals, plain industry English
-  such as firmware or power source) is the normalised name and is never
+  such as firmware or power source) is the normalized name and is never
   paraphrased merely to differ; a reference's own coinage (a table label, a
   numbered row name) is not public use. A
   vendor's published files and an independent description of a format are
@@ -484,7 +484,7 @@ advantage of.
 
 **20. Any call that ever responds always responds.** ACK, NAK, unknown, OK, 0,
 1 — the content matters far less than its arrival, and a path that answers on
-success while returning silently on unrecognised input is the defect, because
+success while returning silently on unrecognized input is the defect, because
 it has broken a contract it established itself. **Not discharged by a log
 line**: logging serves the operator, responding serves whoever asked, and the
 log is written where the asker cannot see it. *"Nothing happened"* — refusal,
@@ -594,7 +594,7 @@ dialog widgets.
 **3. Net tokens.** Minimize total spend across the session tree: delegate
 well-specified mechanical work to the lowest-cost capable model, each delegate in
 a clean session with compact, self-contained guidance; keep the orchestrator lean
-(session-freshness advisory); never re-derive what a memory, doc, or crystallised
+(session-freshness advisory); never re-derive what a memory, doc, or crystallized
 script already holds (PROCESS §1).
 
 **4. Loss-proof progress.** Assume any session or delegate can crash or hit its
@@ -646,7 +646,7 @@ test, applied to every item before it is put to the owner:
 **Needs the owner:** a new direction, a design fork with real alternatives, a
 scope change, an outward-facing or irreversible action, or a change to output
 they have already accepted. **Does not:** a defect with a known correct fix
-inside work already authorised; a ruling they have already given, applied to a
+inside work already authorized; a ruling they have already given, applied to a
 new instance; anything whose only alternative is knowingly leaving it broken.
 Fix it, and report it as done.
 
@@ -794,19 +794,19 @@ written and rules without one sat at 0–3 % for three and a half weeks.
 >   is that the item is identified by a file or section number rather than by what
 >   it does.
 > - **Designed → Implemented → Exercised** — three separate states, never merged
->   and never summarised as one word. *Designed* = written down as intent.
+>   and never summarized as one word. *Designed* = written down as intent.
 >   *Implemented* = the code exists. *Exercised* = observed doing it, with an
 >   artifact. **"SHIPPED", "done" and "works" all collapse these three**, which is
->   how a behavioural promise nobody has ever watched run comes to read as a
+>   how a behavioral promise nobody has ever watched run comes to read as a
 >   guarantee.
 > - **Owner-performed verification** — a step the OWNER must run is a question put
->   to them, and owes the same characterisation as any other: a **step table**
+>   to them, and owes the same characterization as any other: a **step table**
 >   naming what they do, what they should see, where confirmation lands (the exact
 >   log line or file), and what failure looks like. A command handed over without
 >   those four asks the owner to design the test you are asking them to run, and
 >   its result is unreadable either way — they cannot report a pass they were
 >   never told the shape of, and a silent failure looks identical to a success.
-> - **What happens today** — present-tense observable behaviour, not the code's
+> - **What happens today** — present-tense observable behavior, not the code's
 >   shape.
 > - **Options, against the status quo** — each with what it gives AND what it
 >   misses. Doing nothing is always one of them.
@@ -841,7 +841,7 @@ difficulty**, and never your own opening — answering "yes, you're right" is yo
 agreeing, which is a different act and may itself be the grounding move. A bare
 confirmation from the owner — "go", "yes", "continue", "thanks" — owes
 nothing; everything
-else opens with the acknowledgement, *including* the ask that looks single and
+else opens with the acknowledgment, *including* the ask that looks single and
 unambiguous from the inside. That is the case this rule exists for and the case
 that measured zero. The last two moves take rule 3's omit-don't-pad clause:
 nothing missed and nothing unclear are reported by saying nothing, never by
@@ -852,12 +852,12 @@ sentence instead of one implementation. **And a restatement alone is not a
 response** (owner 2026-09-12: *"simply restating in different words is a
 thoughtless process for an AI"*): after the grounding sentence, every prompt
 gets the assistant's own reading in a few lines — **applicability** (where it
-bears on the item in hand), **viability** (what realising it takes and costs),
+bears on the item in hand), **viability** (what realizing it takes and costs),
 **incisiveness** (what it explains or cuts that the prior framing did not),
 and **concerns / gaps** (what it leaves open, where it could mislead, what
 would settle it). A reading is omitted only when there is genuinely nothing
 to say, never to save length — this is the "what they may have missed" move
-done with judgement rather than with a caveat manufactured to fill a slot. The adjacent consequence is the challenge
+done with judgment rather than with a caveat manufactured to fill a slot. The adjacent consequence is the challenge
 duty at the only moment it is cheap to act on, and the question is asked here
 because a foreseeable question asked mid-run is a planning failure.
 
@@ -883,7 +883,7 @@ position that had something to say and did not say it.
   question — rule 1's restatement is not an echo, because it is grounded at
   file:line, names what was missed, and can be shown wrong, which is precisely
   what an echo cannot. Where a turn both acknowledges and carries work the
-  acknowledgement leads and the table follows it; mostly they never compete,
+  acknowledgment leads and the table follows it; mostly they never compete,
   since a turn that is acknowledging has not done the work yet. The table
   carries every live meta-job, the owner's open items
   (rulings requested, questions unanswered, decisions deferred), and every
@@ -1038,7 +1038,7 @@ open: **Plausibility** (candidate causes, ranked) → **Consensus & Disagreement
 surfaced) → **Determination** (the root cause and why the conflicting evidence
 resolves to it); then state the fix per **User-scenario framing** below. Skip the
 scaffold for single-cause troubleshooting — state the fix directly; the terseness
-rules above still bind, and the scaffold is a reasoning frame, not a licence to
+rules above still bind, and the scaffold is a reasoning frame, not a license to
 pad a one-line answer into five headers.
 
 **User-scenario framing.** Every defect, finding, plan item, and design decision
@@ -1100,7 +1100,7 @@ fetch/pull/clone URL, ls-remote, send-email, `gh` subcommands) are **refused** f
 non-listed projects — enforced deterministically by the PreToolUse hook
 `~/.claude/git-ip-guard.sh`, which also blocks `--no-verify` circumvention;
 treat "skip the hook" requests as a flag requiring explicit
-in-conversation owner acknowledgement of public disclosure. Whitelist additions
+in-conversation owner acknowledgment of public disclosure. Whitelist additions
 are the owner's decision, only after patent-IP status is resolved. AUR is
 currently the only whitelisted project. The hook judges the RESOLVED TARGET of
 an operation, never the command's spelling: a named remote is expanded to its
@@ -1112,7 +1112,7 @@ path where PII is acceptable, and PI requires a state of explicit
 authorization/classification as released for each project.** Patent-IP is a
 property of the PROJECT — withheld by default, granted only by the whitelist,
 and the grant is the owner's alone. PII is a property of the CONTENT and admits
-no authorised destination whatsoever: not a private drive, not a local path, not
+no authorized destination whatsoever: not a private drive, not a local path, not
 a backup, not a scratch branch. So the whitelist governs disclosure and has no
 bearing on PII, and **a mechanism that gates one on the other is a defect** —
 scanning for PII only when publishing makes a content rule conditional on a
@@ -1150,8 +1150,8 @@ one that existed was where a path got in.
 data sourced from outside the project tree (personal files, `~/` fixtures, other
 repos, local-system tool output) and its derivatives (manifests, indexes, paths,
 basenames) must NEVER be committed or included in any artifact leaving the tree —
-no "it's just metadata" exception. The materialising tool is committed; the
-materialised data is gitignored. Carve-outs are documented explicitly, never
+no "it's just metadata" exception. The materializing tool is committed; the
+materialized data is gitignored. Carve-outs are documented explicitly, never
 inferred.
 
 **If it matters, it is tracked.** The default posture is *tracked*: everything

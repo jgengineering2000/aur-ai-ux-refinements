@@ -43,7 +43,7 @@ system** solves it, not the way a single detector does:
   several radii and scores departure from each — a multi-scale stage is the
   macro/mid/micro ladder without the scoring. Look for that shape before
   inventing a new one.
-- **The division of labour.** The model brings what a trained network has
+- **The division of labor.** The model brings what a trained network has
   learned — the literature, the mechanisms, the instruments; the owner
   brings vision — what the eye knows, the definition, the ruling. The
   product is an expert system built from the first and steered by the
@@ -128,7 +128,7 @@ current instrument does not choose; here is what choosing it would cost.*
 - **A period is a peak after the first trough.** A smooth signal's
   autocorrelation decays from 1, so its "first local maximum" is the
   smallest lag; the still-high correlation at lag 1 is not a period.
-- **Averaging along a structure reconstructs what quantisation destroyed.**
+- **Averaging along a structure reconstructs what quantization destroyed.**
   The operation that makes a measurement robust to noisy boundaries — the
   along-band mean — also erases the staircase that made the boundary an
   artifact. Know which side of that trade the instrument is on.
@@ -144,7 +144,7 @@ current instrument does not choose; here is what choosing it would cost.*
   pipeline to the level of pixel differences that matter, then say so with
   the render.
 
-## 5 · Anti-patterns, named so they are recognisable in the moment
+## 5 · Anti-patterns, named so they are recognizable in the moment
 
 | Tell | What it is | Do instead |
 |---|---|---|

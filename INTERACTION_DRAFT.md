@@ -4,7 +4,7 @@ Six rules. Derived from the 160 atoms in `INTERACTION_ATOMS.md`, which remain
 the provenance record — not a checklist this document has to echo back.
 
 **Why six and not a hundred and sixty.** An atom earns a numbered rule only if
-omitting it would change behaviour *and* it does not already follow from another
+omitting it would change behavior *and* it does not already follow from another
 rule or from the surrounding corpus. Most atoms fail that test: they are
 consequences, rationale, or things the corpus already secures. A contract that
 restates all of them is 160 rules wearing a consolidation costume, and it gets
@@ -59,7 +59,7 @@ and a row that is neither live nor changed is noise.
 
 **What changed.** Any turn that changed something says so from the user's side,
 by default in one line: **Before → After**. Expand to the full ladder — action →
-expected → what happens instead → why → fix → new behaviour — only where one line
+expected → what happens instead → why → fix → new behavior — only where one line
 cannot carry it. Internals-only framing is rejected either way. This fires on
 "did this turn change anything", answered once per turn, rather than on "is this
 sentence a finding", which never gets answered at all.
@@ -116,7 +116,7 @@ was violated three times in three turns. That clause is now in rule 3.
 
 | Omitted | Why |
 |---|---|
-| Attention economics — attention is scarce, outranks turn count and token count | The *rationale* for rules 1–2, not a separate instruction. It changes no behaviour on its own. |
+| Attention economics — attention is scarce, outranks turn count and token count | The *rationale* for rules 1–2, not a separate instruction. It changes no behavior on its own. |
 | Typography — fixed-pitch, tabular figures, label/value alignment, degradation | Already P13, already complied with. Measured at no violations. |
 | Artifacts obey the writing rules | Rules 4–6 say "anything written". A separate artifact section would imply the others are chat-only, which is the bug it was meant to fix. |
 | One doc per work item; no doc restates another; generated indexes | Already in AI-Authored Documents, and already followed. |

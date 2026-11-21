@@ -1,6 +1,6 @@
 ---
 name: containers
-description: Read BEFORE designing or changing any reader, parser, decoder, dictionary, schema or table of fields for nested data (file formats, metadata, archives, protocols, filesystems, JSON/XML, anything with a header that describes what follows) — and whenever a table you are writing has blank cells, a column that applies to only some rows, or a column that names a property of something other than the row. The owner's Data/Container model, its math, the normalisation it implies, and the checks that catch a denormalised design before it is built. Pair with the `thinking` skill.
+description: Read BEFORE designing or changing any reader, parser, decoder, dictionary, schema or table of fields for nested data (file formats, metadata, archives, protocols, filesystems, JSON/XML, anything with a header that describes what follows) — and whenever a table you are writing has blank cells, a column that applies to only some rows, or a column that names a property of something other than the row. The owner's Data/Container model, its math, the normalization it implies, and the checks that catch a denormalised design before it is built. Pair with the `thinking` skill.
 ---
 
 # Containers — everything is Data, and a Container is Data that holds Data
@@ -96,7 +96,7 @@ read(c, s, σ):
   identification relation (header, then maker, then model), whose empty key is the default row.
 - **Damage is a repair (φ, Ψ), chosen by the math.** Substituted bytes keep every position (φ is the identity,
   and Ψ corrects the claims, pointers, lengths and counts, whose own bytes broke). Inserted or removed bytes move
-  every later position, so φ(x) = x + Σ δᵢ over the breakpoints pᵢ ≤ x. Anchors are what D recognises by itself (an
+  every later position, so φ(x) = x + Σ δᵢ over the breakpoints pᵢ ≤ x. Anchors are what D recognizes by itself (an
   identified key, a framing's check passing). From each anchor read forward for consistency and backward for the
   claim that should name it (δ = found − claimed). Choose the repair that accounts for the most bytes by nodes
   passing their checks, then the fewest corrections; mark what was recovered, inserted or missing, so every byte is
@@ -196,17 +196,17 @@ The model is standard; naming the theory lets a design be checked against it rat
   *list*. A dictionary is the definition of those types.
 - **Attribute grammars** (Knuth, 1968). State that flows from a parent to its children is an *inherited*
   attribute; a value computed from children and passed up (a length, a checksum, a coverage total) is a
-  *synthesised* one. "State flows down from fields" is the inherited-attribute rule.
+  *synthesized* one. "State flows down from fields" is the inherited-attribute rule.
 - **Structural recursion.** `read` is a fold over the type definitions: one case per kind (data, each framing
   kind), never one per type or per field. Code per framing kind and per capability, tables for everything else.
-- **Relational normalisation** (Codd). A row describes one entity; a nullable column is a subtype or a different
+- **Relational normalization** (Codd). A row describes one entity; a nullable column is a subtype or a different
   entity sharing the relation; repeated clusters of cells are an unnamed relation. Normal form is what makes "one
   fact, one place" checkable.
 - **Declarative format languages** are existence proofs that whole binary formats can be described this way:
   ASN.1, DFDL (the Open Grid Forum's Data Format Description Language), Kaitai Struct. They are references for
   the shape of a description, never dependencies or sources of wording.
 
-## What normalisation means here
+## What normalization means here
 
 - **One fact, one place: the level whose spec defines it.** A container type's own properties (its framing, which
   child sets its byte order, where its first directory starts) belong to that type's definition, never to the parent

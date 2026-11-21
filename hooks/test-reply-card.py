@@ -138,7 +138,7 @@ def check_compact(report, card):
 
 
 def check_arguments(report):
-    """P14: an unrecognised argument runs nothing, names the token, prints the set."""
+    """P14: an unrecognized argument runs nothing, names the token, prints the set."""
     for bad in ("--bogus", "compat", "-x", "COMPACT", "--compact"):
         code, out, err = run(SCRIPT, [bad], stdin=prompt_json("hello"))
         report(code == 64 and out == "" and f"unknown argument '{bad}'" in err

@@ -55,14 +55,14 @@ USER = Path.home().name
 # counted when the character before or after it is one of these (a quoted or
 # clause-style citation, not an address), when a period follows it, or when it
 # is a piece of a longer dotted number (a fifth part, or a fused digit). Every
-# other neighbour counts. This is the one definition the rule reads.
+# other neighbor counts. This is the one definition the rule reads.
 UNCOUNTED_NEIGHBOURS = '";'
 _X = re.escape(UNCOUNTED_NEIGHBOURS)
 
 # Owner ruling 2026-10-28 (third): "We can exclude ({A}) and {{A}} for example
 # but count (x={A}) because patterns can consider the range". A number that is
 # the WHOLE content of a matching bracket pair is not counted; inside a pair
-# with anything else beside it, the neighbour rule decides. The class beyond
+# with anything else beside it, the neighbor rule decides. The class beyond
 # () and {} - [] - is the supervisor's reading of the ruling. (open, close).
 EXCLUDED_PAIRS = (("(", ")"), ("{", "}"), ("[", "]"))
 

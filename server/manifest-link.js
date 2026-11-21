@@ -1,4 +1,4 @@
-// Normalises the .bar of every doc page into one header:
+// Normalizes the .bar of every doc page into one header:
 //   LEFT   — "← Manifest" link + muted "Alt+D" label
 //   THEN   — the FILENAME: the document's identity, selectable for copy, and
 //            free to wrap onto a second line when the window is narrow
@@ -56,7 +56,7 @@
   // carry their own palette — 20 of them across the corpus — and this is what
   // brings them into line without rewriting 114 files.
   //
-  // doc.css is colour and typography only, never layout, so a document that
+  // doc.css is color and typography only, never layout, so a document that
   // builds a column mock out of a grid is repainted rather than relaid out.
   // Rules more specific than a bare element selector still win locally; that is
   // accepted, and the alternative is a sheet aggressive enough to break the
@@ -128,7 +128,7 @@
     // padding. The previous `margin:-32px` bled the bar off-screen on any doc
     // whose body padding wasn't exactly 32px (manifest.html uses 0 via
     // .container, plan docs 28px) — that brittleness is why the header
-    // "vanished". Instead: neutralise the body's top padding so the sticky bar
+    // "vanished". Instead: neutralize the body's top padding so the sticky bar
     // pins to the true viewport top, and pull the bar out over the body's
     // ACTUAL left/right padding (whatever it is) to stay edge-to-edge.
     var cs = getComputedStyle(document.body);
@@ -185,8 +185,8 @@
     }
 
     // ── The filename IS the identity ─────────────────────────────────────
-    // In flow, where the title used to sit — not absolutely centred, because a
-    // centred element overlaps its neighbours the moment the row wraps, and
+    // In flow, where the title used to sit — not absolutely centered, because a
+    // centered element overlaps its neighbors the moment the row wraps, and
     // wrapping is exactly what a long filename must be allowed to do.
     //
     // flex:1 1 auto with min-width:0 lets it take the slack and then wrap

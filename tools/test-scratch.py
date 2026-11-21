@@ -916,7 +916,7 @@ class OnlyTopLevelEntriesWereJudged(Base):
 
 class DeadRowsAreDischarged(Base):
     """A name whose holder is dead is not a link any more: clean drops it where it removes nothing, so it can never
-    sit above later writes as a floor-free licence. Dropping a dead row only raises the bar back to the floor."""
+    sit above later writes as a floor-free license. Dropping a dead row only raises the bar back to the floor."""
 
     def rows(self, d='scratch'):
         return [r[0] for r in S.read_manifest(os.path.join(self.root, d))]

@@ -5,7 +5,7 @@ correct looks like — live in `ai_common.md`). Inherited by every project; a
 project `PROCESS.md` adds workflow on top without duplicating this. When in
 doubt: describes the artifact → principle; describes our actions → process.
 
-## 1. Crystallise any repeated AI effort into a lightweight tool — don't re-derive it
+## 1. Crystallize any repeated AI effort into a lightweight tool — don't re-derive it
 
 Whenever the model's own work repeats a pattern — parsing, researching,
 building, auditing, editing, ANYTHING — and a lightweight tool could shrink the
@@ -44,7 +44,7 @@ the rule beyond the reviewed script's own invocation.
 ## 2. Comprehensive audits fan out per subsystem and read end-to-end
 
 One agent/pass per subsystem reading 100% of its files (sampling gives false
-confidence); a single shared rubric (correctness, optimisation, hoisting, P10
+confidence); a single shared rubric (correctness, optimization, hoisting, P10
 error-handling, quality, lint baseline captured once); stable finding IDs with
 severities (P1/P2/P3) and file:line fixes in one annotatable doc; the
 consolidator re-verifies the most falsifiable P1 claims in source. Full method +
@@ -88,7 +88,7 @@ Five fixed stages: guard/census every shared or session-fatal resource (refuse o
 a stray — the guard detects, never cleans; a stray is a P8 defect in the
 component); shut the running instance down cleanly; hand-launch the installed
 binary on the SAME canonical resource under the chosen tool, driven by standard
-clients (P9); a trap that ALWAYS restores; mine output with the crystallised
+clients (P9); a trap that ALWAYS restores; mine output with the crystallized
 script. The harness is the method — ad-hoc hand sequences are how guardrails get
 skipped. Full stage detail: the **audit-methodology skill**. (MTI instances:
 `tests/dev_instrument.sh`, `tests/syscall_audit.py`.)
@@ -135,7 +135,7 @@ not metadata), and a breach is triaged immediately post-run like a red test.
 Components with no baseline print an explicit "no expectation yet" marker
 rather than silently omitting the estimate.
 
-The measurement layer is itself crystallised tooling (§1), never inline
+The measurement layer is itself crystallized tooling (§1), never inline
 re-derivation: a shared Python metrics toolset that **measures, stores (with
 run history), reviews, and presents** per-component durations *and*
 success/failure outcomes across both builds and tests — one store, one parser,
@@ -151,7 +151,7 @@ until the trees share a shape. Three ordered steps, each strictly smaller in
 judgment than the next: **(1) renames** — replay every rename one side made
 onto the other, automated through tools (the refactor-rename discipline), never
 by hand; **(2) non-semantic movement** — file and function placement, import
-paths, formatting: mechanical, behaviour-preserving; **(3) the merge itself** —
+paths, formatting: mechanical, behavior-preserving; **(3) the merge itself** —
 the only step that requires thought, now operating on a conflict surface
 reduced to the genuinely semantic residue.
 
@@ -159,8 +159,8 @@ Steps 1 and 2 are proven, not trusted: after normalization the tree must
 **regenerate its approved reference artifact as a pixel-perfect (bit-identical
 where the toolchain permits) match, and that proof is committed as the
 baseline** before the merge begins. A normalization that cannot reproduce its
-own approved output has changed behaviour and is a defect to fix, not a
-variance to explain (P2, P7's behaviour-preserving-refactor corollary). Paid
+own approved output has changed behavior and is a defect to fix, not a
+variance to explain (P2, P7's behavior-preserving-refactor corollary). Paid
 for first on 2026-09-03: a two-branch pipeline merge whose ~2,000-line
 conflict surface was mostly one crate rename.
 

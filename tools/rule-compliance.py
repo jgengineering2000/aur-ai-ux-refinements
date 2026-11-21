@@ -44,7 +44,7 @@ def default_project_dir():
     encoded = str(root.resolve()).replace("/", "-")
     return Path.home() / ".claude" / "projects" / encoded
 
-# A response short enough to be an acknowledgement is not evidence of anything:
+# A response short enough to be an acknowledgment is not evidence of anything:
 # "Done." carries no status table because it needs none, and counting it as a
 # lapse would bury the real signal under noise.
 SUBSTANTIVE_CHARS = 400

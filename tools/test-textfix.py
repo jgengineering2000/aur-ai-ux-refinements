@@ -260,6 +260,17 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.read('b.md'), 'And teh other. edit by someone\n')
         self.assertEqual(self.read('a.md'), 'first line\nThis has a the slip.\n')
 
+    def test_write_protected_file_skipped_and_named(self):
+        dec = self.decide('fix')
+        os.chmod(os.path.join(self.repo, 'a.md'), 0o444)
+        r = run('apply', '--repo', self.repo, dec)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn('Traceback', r.stderr)
+        self.assertIn('a.md', r.stderr)
+        self.assertIn('write-protected', r.stderr)
+        self.assertEqual(self.read('a.md'), 'first line\nThis has a teh slip.\n')
+        self.assertEqual(self.read('b.md'), 'And the other.\n')
+
     def test_changed_line_refused(self):
         dec = self.decide('fix')
         write(self.repo, 'a.md', 'first line\nThis has a teh slip, edited.\n')

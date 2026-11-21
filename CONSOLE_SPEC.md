@@ -157,7 +157,7 @@ that exists anywhere.
 Tool results come back inside `user` records. That is the API's turn structure,
 not a claim about who spoke, and reading the envelope attributes them to the
 reader. Measured on one real transcript: **857 such records against 378 the
-person actually wrote** — more than two thirds of everything labelled "You" was
+person actually wrote** — more than two thirds of everything labeled "You" was
 a tool answering.
 
 A record carrying only results is the **tool**. A record the person typed is
@@ -186,7 +186,7 @@ A daemon writes on two channels and they are different things:
 | Channel | What it is |
 |---|---|
 | `out` | what the daemon printed on stdout/stderr, redirected into a file by whoever launched it — a shell, a service unit, a test harness. The daemon does not know the file exists. |
-| `log` | the file the daemon opened for itself and writes its levelled product log to. |
+| `log` | the file the daemon opened for itself and writes its leveled product log to. |
 
 Both belong to one daemon, so they belong on one row, each opening its own pane.
 Listing them as two unrelated rows sorted apart — which is what a file-keyed
@@ -265,7 +265,7 @@ they remain reachable through the archive.
 
 ### 4.1 Fields
 
-Left to right, unlabelled — a row of named fields does not need a word saying
+Left to right, unlabeled — a row of named fields does not need a word saying
 it is the system row:
 
 | Field | Carries |
@@ -317,8 +317,8 @@ The second level is not decoration. A benchmark on a contended box does not
 produce a weak number, it produces a wrong one, and a wrong one enters the
 timing baselines.
 
-Colour is not the only carrier: an amber field also goes semibold, so the row
-survives a colour-blind reader.
+Color is not the only carrier: an amber field also goes semibold, so the row
+survives a color-blind reader.
 
 Which level each field is judged at:
 
@@ -387,7 +387,7 @@ two reads separated in time, which a short-lived invocation could only produce
 by sleeping through the interval inside every poll.
 
 The sampler **does not outlive the server it feeds**, on any exit path —
-signalled, normal, or failed. An orphan sampling into a closed pipe is a process
+signaled, normal, or failed. An orphan sampling into a closed pipe is a process
 nobody will reap; writing to that closed pipe is what ends it.
 
 ---
@@ -411,7 +411,7 @@ an ordinary week without anything being wrong.
 
 The distribution is three figures because **one number cannot say whether it is
 an outlier**: a 185 K maximum reads alarming beside nothing and unremarkable
-beside a 7 K mean. That judgement is the whole point of showing this
+beside a 7 K mean. That judgment is the whole point of showing this
 continuously — it is what makes a runaway command obvious *while it is still
 writing*.
 
@@ -425,7 +425,7 @@ built to fix. The operator decides.
 
 **Normative.** Every stream on this page opens into the same pane — a session
 console, a transcript, a daemon's log, its stderr, its crash channel. The pane's
-behaviour is therefore one contract, not five: a reader who has learned to
+behavior is therefore one contract, not five: a reader who has learned to
 search one of them has learned to search all of them.
 
 ### 6.1 The buffer is bounded in bytes, not lines
@@ -470,7 +470,7 @@ output; and having spent a search to reach a position, the reader does not lose
 it by closing the box. Hold is released by the Hold button, or by dragging down
 to the last line, and by nothing else.
 
-| Control | Behaviour |
+| Control | Behavior |
 |---|---|
 | `Search` | Opens the find row, focuses the field, latches Hold |
 | `regex` / `plain` | Mode. Plain escapes the query; the label states which is live |
@@ -528,8 +528,8 @@ costs 77 ms, wrapping 5,000 of them costs 1,234 ms, and unwrapping them again
 on the next query costs a further 478 ms. Matching is 4% of the work and the
 DOM is the rest, so a query **matches everything and marks what is being looked
 at**: the current hit and the lines around it before the step returns, the
-reader's neighbourhood on idle time, and nothing beyond a fixed radius from
-where they are. Stepping and scrolling both re-centre that region, so it
+reader's neighborhood on idle time, and nothing beyond a fixed radius from
+where they are. Stepping and scrolling both re-center that region, so it
 follows the reader rather than sitting where the search began.
 
 Two consequences are normative. **The count is complete from the first frame**

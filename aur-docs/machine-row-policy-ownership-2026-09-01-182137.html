@@ -26,7 +26,7 @@
 <p class="status">Status: DRAFT for owner review · 2026-09-01 · Scope: AUR (primary) + MTI (consumer) · Trigger: AUR manifest machine row "unavailable — no sysinfo binary configured"</p>
 
 <div class="card">
-<h2 style="margin-top:0">§0 The ruling this plan realises</h2>
+<h2 style="margin-top:0">§0 The ruling this plan realizes</h2>
 <p>Owner, 2026-09-01. The machine row (top-like readings) is <b>infrastructure, owned by AUR</b> — a project binary must never be the thing that lights it. <b>Scheduling thresholds are standard across the board</b>: free-resource requirements and warning-vs-block levels are one definition, identical for every project. <b>Typical rustc compile overhead is likewise a standard</b> figure. Only <b>expected-overhead projections</b> — what a specific job is anticipated to cost — are project-local. And <b>each doc-server instance lists its own server process in its own Console tab</b>: AUR's console shows the doc server; MTI's shows the doc server alongside the MTI daemons.</p>
 </div>
 
@@ -56,8 +56,8 @@
 
 <div class="card">
 <h3 style="margin-top:0">A2 — Standard policy file at the shared root</h3>
-<p><code>~/.local/aur/policy.json</code>, authored in AUR, deployed version-suffixed behind the stable name by the same mechanism as <code>ann.js</code>. Contents: memory reserve, free-core requirement, disk reserve, <code>min_idle_pct</code>, <code>max_iowait_pct</code>, warn-vs-block levels for the row's colouring, the nice ladder, and typical rustc per-unit overhead. Initial values are MTI's current measured ones (owner-settled 2026-07-31: 15% idle, 0.8% iowait) — the values move home; nothing is re-derived.</p>
-<p><code>server.py</code> judges the row against this file directly (warn/block colouring), replacing the threshold fields the spawned binary used to embed in its stream.</p>
+<p><code>~/.local/aur/policy.json</code>, authored in AUR, deployed version-suffixed behind the stable name by the same mechanism as <code>ann.js</code>. Contents: memory reserve, free-core requirement, disk reserve, <code>min_idle_pct</code>, <code>max_iowait_pct</code>, warn-vs-block levels for the row's coloring, the nice ladder, and typical rustc per-unit overhead. Initial values are MTI's current measured ones (owner-settled 2026-07-31: 15% idle, 0.8% iowait) — the values move home; nothing is re-derived.</p>
+<p><code>server.py</code> judges the row against this file directly (warn/block coloring), replacing the threshold fields the spawned binary used to embed in its stream.</p>
 </div>
 
 <div class="card">
@@ -75,7 +75,7 @@
 
 <div class="card">
 <h3 style="margin-top:0">M1 — <code>resources::Policy</code> consumes the shared policy file</h3>
-<p><code>Policy::from_env()</code> becomes a P16 ladder: shared-root <code>policy.json</code> → environment override (existing <code>env_num</code>/<code>env_pct</code> knobs, kept for experiments) → compiled default (last rung; a missing shared root must never make a gate refuse to gate). Gate behaviour is bit-identical on day one because the file's values are the ones the code compiles in today; what changes is which definition is authoritative when a knob next moves.</p>
+<p><code>Policy::from_env()</code> becomes a P16 ladder: shared-root <code>policy.json</code> → environment override (existing <code>env_num</code>/<code>env_pct</code> knobs, kept for experiments) → compiled default (last rung; a missing shared root must never make a gate refuse to gate). Gate behavior is bit-identical on day one because the file's values are the ones the code compiles in today; what changes is which definition is authoritative when a knob next moves.</p>
 </div>
 
 <div class="card">
@@ -92,7 +92,7 @@
 <div class="card">
 <p><b>Order:</b> A1→A2 land together (the row must not go dark between them); A3, A4 follow; then M1, M2, M3. AUR-first means MTI's manifest row switches source the moment its server restarts — before M1/M2 land, MTI briefly has both the new row and the still-working old policy code, which is safe overlap, not conflict.</p>
 <p><b>Environment hazards named (P15):</b> the policy file is a session-shared resource — a half-written file must never be read (write-temp-then-rename); the sampler adds one thread to a long-lived server (readings only, no locks beyond the existing <code>_sys_lock</code>); self-registration touches the console registry other tooling reads (same descriptor format <code>console-register.sh</code> already writes). No irreversible or outward-facing actions anywhere in scope.</p>
-<p><b>Explicitly out of scope:</b> per-process top-consumers in the machine row (worth doing, separate item — needs a presentation decision), and any change to gate admission behaviour.</p>
+<p><b>Explicitly out of scope:</b> per-process top-consumers in the machine row (worth doing, separate item — needs a presentation decision), and any change to gate admission behavior.</p>
 </div>
 
 <script src="/manifest-link.js"></script>

@@ -7,7 +7,7 @@ description: Read BEFORE any git operation that writes — staging, committing, 
 
 Git's write operations fail quietly. `git commit` reports a hash whether or not
 it committed what you meant; `git rm --cached` reports nothing when its effect is
-undone a moment later. Everything below is a behaviour that produced a wrong
+undone a moment later. Everything below is a behavior that produced a wrong
 result while reporting success.
 
 ## Tooling

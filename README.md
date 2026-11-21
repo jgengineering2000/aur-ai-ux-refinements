@@ -158,7 +158,7 @@ or the CLI with any browser.
 
 ### What You Get
 
-- Dark-themed HTML documents with colour-coded finding cards
+- Dark-themed HTML documents with color-coded finding cards
 - Per-finding annotation system, auto-saved to local JSON
 - Document manifest hub with quick-prompt bar (Alt+D)
 - Unread document tracking — new docs shown in bold until opened
@@ -255,7 +255,7 @@ Claude directly.
 ## Prompt Library
 
 `PROMPTS.md` defines eight standard trigger phrases and their full
-optimised instruction specs:
+optimized instruction specs:
 
 | Trigger | Purpose |
 |---|---|

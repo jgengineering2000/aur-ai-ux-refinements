@@ -22,7 +22,7 @@ create `.bak` backups before writing, and detect already-applied state.
 | Scrollbar mode | `overflow-y:auto` | `overflow-y:overlay` | Auto reserves gutter even when hidden |
 | Assistant message indent | `padding-left:30px` | `padding-left:14px` | Excess indent on left-aligned panel |
 | Timeline dot position | `left:9px` | `left:1px` | Aligns dot with reduced margin |
-| Vertical line position | `left:12px` | `left:4px` | Keeps line centred on dot |
+| Vertical line position | `left:12px` | `left:4px` | Keeps line centered on dot |
 | Input box inset | `16px` | `8px` | Matches container padding reduction |
 
 ### Detection
@@ -93,7 +93,7 @@ The patch intercepts the `show()` method to extract the filename from the URL an
 Matched **structurally**, by regex, not by a literal — the two parameter names are
 assigned by the minifier and differ between builds of the same source (Antigravity
 emits `show(t,e)`, VS Code `show(e,t)`). A literal encoding one spelling reports
-"pattern not found" against the other, which reads as a behavioural change when
+"pattern not found" against the other, which reads as a behavioral change when
 nothing changed. The names are captured and reused in the replacement, and
 backreferences keep the match self-consistent — the first parameter must be the one
 passed to `getHtml()`, the second the one whose `viewColumn` is read.
@@ -211,10 +211,10 @@ the manual `apply-all.py` route after updates.
 
 All four patches use **content patterns** (exact CSS value strings, or for A3/A4
 structural regexes) rather than byte offsets or hashed class names. This makes them
-moderately robust across minor updates that don't change the targeted behaviour.
+moderately robust across minor updates that don't change the targeted behavior.
 
 A1 and A2 still match literals, and that is a known limit: anything the minifier is
-free to rename can break them without the behaviour changing. A3 was moved to a
+free to rename can break them without the behavior changing. A3 was moved to a
 structural match after exactly that happened — see its section; A4 was structural
 from the start for the same reason.
 
@@ -223,7 +223,7 @@ target is patched or already patched, and 1 when a target is missing, unwritable
 or no longer matches — and `apply-all.py`, both installers and therefore the
 systemd oneshot propagate that. So `systemctl --user status aur-reapply.service`
 reading `success` means the patches are on disk, not merely that a script ran.
-Every entry point also refuses an unrecognised argument with usage and exit 2
+Every entry point also refuses an unrecognized argument with usage and exit 2
 before touching anything, and accepts `--help`.
 
 When an update breaks a patch:

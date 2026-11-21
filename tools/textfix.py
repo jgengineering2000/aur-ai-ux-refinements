@@ -639,6 +639,10 @@ def cmd_apply(a):
             refused.add(name)
             continue
         path = os.path.join(a.repo, name)
+        if not os.access(path, os.W_OK):
+            LOG.error('refused %s: write-protected (protected means preserved; mode not changed); %d fix rows skipped', name, len(rs))
+            refused.add(name)
+            continue
         with open(path, encoding='utf-8', newline='') as f:
             lines = f.read().split('\n')
         edited = False
@@ -686,7 +690,7 @@ def cmd_apply(a):
             f.write('\n'.join(merged) + '\n')
     if touched:
         sys.stdout.write(subprocess.run(['git', '-C', a.repo, 'diff', '--stat', '--', *touched], capture_output=True, text=True).stdout)
-    print('applied %d replacements in %d files; %d words added; %d rows refused for a changed line; skipped dirty files: %s'
+    print('applied %d replacements in %d files; %d words added; %d rows refused for a changed line; skipped dirty or protected files: %s'
           % (done, len(touched), len(added), changed, ', '.join(sorted(refused)) or 'none'))
     LOG.info('apply %s: %d replacements, %d files, %d words, %d changed-line refusals, %d dirty files, %.1fs',
              os.path.basename(a.repo), done, len(touched), len(added), changed, len(refused), time.time() - t0)

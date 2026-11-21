@@ -211,7 +211,7 @@ naming a missing tool fails at the worst moment.
 ## 10 · The ladder, by situation
 
 **Process is live and healthy, you want to know what it is doing.**
-`/proc` first (§2), then `strace -p` for syscall behaviour or `perf` for on-CPU
+`/proc` first (§2), then `strace -p` for syscall behavior or `perf` for on-CPU
 cost. Attach only once §4 is known.
 
 **Process is hung, 0% CPU.** Do **not** start a debugger. `State` and `wchan`

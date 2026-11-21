@@ -79,7 +79,7 @@ def run_maybe_sudo(script, tag, candidates, failures):
 
 
 def main():
-    # The accepted argument set, in one place. An unrecognised token — a typo
+    # The accepted argument set, in one place. An unrecognized token — a typo
     # of --no-browser included — prints usage and exits 2 before any patch runs,
     # rather than silently running the sudo-gated A3 it was meant to skip.
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])

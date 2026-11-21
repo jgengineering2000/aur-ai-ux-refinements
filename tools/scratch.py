@@ -594,7 +594,7 @@ def drop_names(root, item):
 
 
 def verdict(root, c, names, holders, tracked):
-    """Why C stays, or None when it is free to go: the one judgement clean makes, cheapest and most absolute first."""
+    """Why C stays, or None when it is free to go: the one judgment clean makes, cheapest and most absolute first."""
     level = scratch_home(root, c)
     if level is None:
         return 'not inside a managed level\'s scratch; clean never touches it'
@@ -611,7 +611,7 @@ def verdict(root, c, names, holders, tracked):
     if unproven:
         return 'holder not proven dead: ' + unproven[0]
     full = os.path.join(root, c)
-    if not any(n[1] == c for n in named):  # a dead name at exactly C frees it whole; one above it is no licence
+    if not any(n[1] == c for n in named):  # a dead name at exactly C frees it whole; one above it is no license
         age = now() - unforced.newest_touch(full)
         if age < FLOOR_S:
             return 'unnamed, touched %.1f h ago, under the %d h floor; name or remove it' % (age / 3600, FLOOR_S // 3600)
@@ -678,7 +678,7 @@ def dischargeable(root, c, names, holders, tracked):
 
 def clean(root, ledger, dry_run=False):
     """{'freed', 'kept': [(item, why)], 'removed': [item], 'errors': [...], 'untouched': [unmanaged scratch]}.
-    Shallowest first, so a removed directory takes what is under it, and the names are read again before each judgement:
+    Shallowest first, so a removed directory takes what is under it, and the names are read again before each judgment:
     a name written a moment ago holds. Fail, before anything is removed, on a manifest it cannot read. Then, outside a
     dry run, the dead rows of what stayed are discharged (see the module text)."""
     names = all_names(root)

@@ -58,7 +58,7 @@ VSCODE_MAINJS_CANDIDATES = [
 # GUI askpass helpers (first present wins), so sudo can prompt even with no
 # tty — the GUI installer, an IDE task, an agent session. On a tty the helper
 # still pops a GUI dialog: slightly nicer than a terminal prompt, and the same
-# behaviour in every front end.
+# behavior in every front end.
 
 ASKPASS_CANDIDATES = [
     "/usr/libexec/seahorse/ssh-askpass",
@@ -229,7 +229,7 @@ def _is_altd_doc_binding(item):
 
     Matching both is what makes re-running the installer an in-place UPGRADE.
     Keying only on the legacy `command == "simpleBrowser.show"` (as this
-    installer used to) fails to recognise an already-migrated `runCommands`
+    installer used to) fails to recognize an already-migrated `runCommands`
     binding and appends a second alt+d entry — last-one-wins in VSCode, so the
     racy legacy binding silently shadows the fixed one.
     """

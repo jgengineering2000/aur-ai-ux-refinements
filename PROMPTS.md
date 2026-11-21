@@ -18,7 +18,7 @@ promotions to specification documents are executed.
 > 1. Inventory every piece of knowledge discovered or confirmed in this session that has
 >    not yet been promoted to a specification document. Cast a wide net — include decisions,
 >    discoveries, reversals of prior assumptions, deferred items, and open questions.
-> 2. For each knowledge item: identify the target document and section, categorise as
+> 2. For each knowledge item: identify the target document and section, categorize as
 >    **ready-to-promote**, **needs-verification**, or **defer**, and draft the exact text
 >    to insert (for ready items).
 > 3. Locate any prior unprocessed session-close documents in `aur-docs/`; merge their
@@ -33,7 +33,7 @@ promotions to specification documents are executed.
 >        verifiable and specific enough to challenge if wrong.
 >      - **Spec state** — what the target document currently says, or explicitly note
 >        that it is silent on this point (e.g. "MES.md §8 has no mention of this
->        behaviour" or "DESIGN.md §8 currently says X, which contradicts the code").
+>        behavior" or "DESIGN.md §8 currently says X, which contradicts the code").
 >      - **After approval** — exactly what changes in the spec: add a new section,
 >        correct an existing claim, record an empirical measurement, or note a
 >        design decision. Show the specific paragraph or bullet that will be inserted.
@@ -51,7 +51,7 @@ promotions to specification documents are executed.
 
 ## bench plan
 
-**Purpose:** Specify the complete performance measurement contract before any optimisation
+**Purpose:** Specify the complete performance measurement contract before any optimization
 work begins. Results come later; this is the plan only.
 
 **Spec:**
@@ -109,7 +109,7 @@ each result against the plan's expected values.
 
 ## project audit
 
-**Purpose:** Full specification-vs-implementation audit producing a prioritised gap
+**Purpose:** Full specification-vs-implementation audit producing a prioritized gap
 analysis and implementation roadmap.
 
 **Spec:**
@@ -159,11 +159,11 @@ making changes.
 > 4. **Performance** — algorithmic complexity issues, unnecessary allocations, blocking
 >    operations in hot paths, missing caches.
 > 5. **Test coverage** — non-trivial logic lacking tests, tests that only mock instead of
->    exercising real behaviour.
+>    exercising real behavior.
 >
 > Format findings as severity-tagged cards: **critical | high | medium | low**.
 > Each card: file path and line range, description, why it matters, suggested fix.
-> Close with a prioritised fix list — critical and high items first.
+> Close with a prioritized fix list — critical and high items first.
 
 **Output format:** HTML code-quality document written to `aur-docs/`.
 **Gate:** Review only — no code is changed.
@@ -177,7 +177,7 @@ problem before any fixes are attempted.
 
 **Spec:**
 
-> Create a debug plan for [describe the symptom and observed vs. expected behaviour].
+> Create a debug plan for [describe the symptom and observed vs. expected behavior].
 >
 > 1. **Symptom table** — what was expected vs. what was observed, with all available
 >    measurements.
@@ -217,7 +217,7 @@ plan and validating that fixes resolved the correct root cause.
 > - **Results table** — build/iteration | key metric | notes; one row per fix applied
 > - **Per-fix cards** — each linking back to the debug-plan hypothesis it addresses
 > - **Updated measurement table** — post-fix values alongside original observations
-> - **Side-effect check** — confirm fixes did not regress adjacent behaviour
+> - **Side-effect check** — confirm fixes did not regress adjacent behavior
 > - **Open items** — remaining hypotheses not yet tested, follow-on work
 
 **Output format:** HTML debug-results document written to `aur-docs/`.

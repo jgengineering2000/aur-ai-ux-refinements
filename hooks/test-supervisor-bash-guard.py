@@ -435,7 +435,7 @@ def check_relocated_root(fx, report):
         code, err, _ = invoke(fx, payload(cmd, fx.sub), fx.env(AUR_SHARE_ROOT=r))
         report(code == 2 and "rule first-word-not-allowed" in err,
                f"AUR_SHARE_ROOT set: {why} -> 2", err[:200])
-    # Unset, empty or relative: today's behaviour - a root that depends on cwd is no root.
+    # Unset, empty or relative: today's behavior - a root that depends on cwd is no root.
     for label, extra in (("unset", {}), ("empty", {"AUR_SHARE_ROOT": ""}),
                          ("relative", {"AUR_SHARE_ROOT": "relocated/aur"})):
         env = fx.env(**extra)
@@ -500,7 +500,7 @@ def check_context_cases(fx, report):
 
 
 def check_arguments(fx, report):
-    """P14: an unrecognised argument runs nothing, names the token, exits non-zero."""
+    """P14: an unrecognized argument runs nothing, names the token, exits non-zero."""
     env = fx.env()
     ok_payload = payload("git status", fx.sub)
     code, err, _ = invoke(fx, ok_payload, env, args=("--bogus",))
