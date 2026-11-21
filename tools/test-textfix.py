@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Jonathan George
+"""test-textfix -- executable decision table for textfix.py. HERMETIC: each case builds a throwaway git repository
+under a temp directory.
+
+    python3 tools/test-textfix.py
+"""
+import importlib.util, os, subprocess, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, 'textfix.py')
+spec = importlib.util.spec_from_file_location('textfix', TOOL)
+TF = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(TF)
+
+
+def words(kind_name, text):
+    """The prose words the extractor keeps for one file."""
+    out = []
+    for _no, masked in TF.prose_lines(kind_name, text):
+        out.append(masked.replace('\x00', ' '))
+    return ' '.join(out)
+
+
+class Extraction(unittest.TestCase):
+    def test_markdown_skips_fences_inline_code_urls(self):
+        text = "prose one\n```\nfenced slip\n```\nuse `inlinecode` and https://example.org/pathx here\n[label](http://x.y/z) tail\n"
+        got = words('a.md', text)
+        self.assertIn('prose one', got)
+        for gone in ('fenced', 'inlinecode', 'pathx', 'x.y'):
+            self.assertNotIn(gone, got)
+        self.assertIn('label', got)
+        self.assertIn('tail', got)
+
+    def test_text_keeps_everything(self):
+        self.assertIn('plain words', words('a.txt', 'plain words\n'))
+
+    def test_html_text_nodes_only(self):
+        text = '<html><body><p class="klass">visible text</p><script>var scriptword = 1;</script><code>codeword</code></body></html>'
+        got = words('a.html', text)
+        self.assertIn('visible text', got)
+        for gone in ('klass', 'scriptword', 'codeword'):
+            self.assertNotIn(gone, got)
+
+    def test_rust_comments_not_strings_or_identifiers(self):
+        text = 'let stringvar = "string literal"; // a trailing comment\n/* block\ncomment */ let ident = 1;\nlet lt: &\'a str = "x // not comment";\n/// doc line\n'
+        got = words('a.rs', text)
+        for want in ('trailing comment', 'block', 'comment', 'doc line'):
+            self.assertIn(want, got)
+        for gone in ('stringvar', 'string literal', 'ident', 'not comment'):
+            self.assertNotIn(gone, got)
+
+    def test_python_comments_and_docstrings_not_strings(self):
+        text = '"""module doc"""\nx = "string value"  # trailing note\ndef f():\n    """func doc\n    more doc"""\n    return "returned string"\n'
+        got = words('a.py', text)
+        for want in ('module doc', 'trailing note', 'func doc', 'more doc'):
+            self.assertIn(want, got)
+        for gone in ('string value', 'returned string'):
+            self.assertNotIn(gone, got)
+
+    def test_shell_hash_comments_not_quoted_hash(self):
+        text = '#!/bin/sh\necho "not # a comment" # real comment\nx=$#\n'
+        got = words('a.sh', text)
+        self.assertIn('real comment', got)
+        self.assertNotIn('not', got)
+
+    def test_unknown_kind_has_no_prose(self):
+        self.assertEqual(TF.prose_lines('a.json', '{"a": "teh"}'), [])
+
+
+def spell(tmp, files, wordlist=None, ignore=None):
+    repo = make_repo(tmp, files)
+    if wordlist is not None:
+        write(repo, '.textfix-words', wordlist)
+    if ignore is not None:
+        write(repo, '.textfix-ignore', ignore)
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-qm', 'x')
+    return repo
+
+
+def git(repo, *a):
+    return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *a], check=True,
+                          capture_output=True, text=True).stdout
+
+
+def write(repo, name, text):
+    p = os.path.join(repo, name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w') as f:
+        f.write(text)
+
+
+def make_repo(tmp, files):
+    repo = os.path.join(tmp, 'r')
+    os.makedirs(repo, exist_ok=True)
+    subprocess.run(['git', 'init', '-q', repo], check=True)
+    for n, t in files.items():
+        write(repo, n, t)
+    return repo
+
+
+class Spelling(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+
+    def cands(self, repo):
+        return TF.scan_repo(repo)
+
+    def test_misspelling_found_with_suggestion(self):
+        repo = spell(self.t.name, {'a.md': 'This has a teh slip.\n'})
+        c = [x for x in self.cands(repo) if x['kind'] == 'spell']
+        self.assertEqual([(x['file'], x['line'], x['word'], x['suggestion']) for x in c], [('a.md', 1, 'teh', 'the')])
+
+    def test_word_list_hit_suppresses(self):
+        repo = spell(self.t.name, {'a.md': 'The zorblax unit.\n'}, wordlist='zorblax\n')
+        self.assertEqual(self.cands(repo), [])
+
+    def test_unlisted_term_is_reported(self):
+        repo = spell(self.t.name, {'a.md': 'The zorblax unit.\n'})
+        self.assertEqual([x['word'] for x in self.cands(repo)], ['zorblax'])
+
+    def test_identifiers_paths_acronyms_ignored(self):
+        repo = spell(self.t.name, {'a.md': 'call foo_bar and fooBar in src/zorblax.rs with HTTPX and x2y.\n'})
+        self.assertEqual(self.cands(repo), [])
+
+    def test_ignore_file_skips_path(self):
+        repo = spell(self.t.name, {'a.md': 'teh\n', 'keep/b.md': 'teh\n'}, ignore='keep/*\n')
+        self.assertEqual([x['file'] for x in self.cands(repo)], ['a.md'])
+
+
+# (text, kind, word, suggestion) hits, and near misses that must produce no grammar candidate.
+HITS = [
+    ('we want to to go', 'doubled', 'to to', 'to'),
+    ('this is a apple', 'article', 'a apple', 'an apple'),
+    ('this is an banana', 'article', 'an banana', 'a banana'),
+    ('say its a fact', 'its', 'its a', "it's a"),
+    ('and it\'s own value', 'its', "it's own", 'its own'),
+    ('bigger then that', 'then', 'bigger then', 'bigger than'),
+    ('we will loose data', 'loose', 'will loose', 'will lose'),
+    ('the fit is lose', 'loose', 'is lose', 'is loose'),
+    ('their is a problem', 'there', 'their is', 'there is'),
+    ('there own value', 'there', 'there own', 'their own'),
+    ('it could of failed', 'couldof', 'could of', 'could have'),
+    ('the well known fact', 'hyphen', 'well known', 'well-known'),
+]
+MISSES = [
+    'a user and a unit and a one', 'an hour and an honest man and an HTML page', 'it had had effect',
+    "its own value and it's a fact", 'more than that', 'we will lose data', 'there is a problem',
+    'their own value', 'it could have failed', 'it is well known', 'a and b and a or b',
+]
+
+
+class Grammar(unittest.TestCase):
+    def test_hits(self):
+        for text, kind, word, sug in HITS:
+            self.assertEqual([(g[2], g[3], g[4]) for g in TF.grammar(text)], [(kind, word, sug)], text)
+
+    def test_near_misses(self):
+        for text in MISSES:
+            self.assertEqual(TF.grammar(text), [], text)
+
+    def test_column_is_exact(self):
+        g = TF.grammar('xx we want to to go')
+        self.assertEqual(g[0][0], 11)
+        self.assertEqual('xx we want to to go'[g[0][0]:g[0][0] + len(g[0][3])], 'to to')
+
+
+def run(*args, cwd=None):
+    return subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True, cwd=cwd)
+
+
+class Apply(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.repo = spell(self.t.name, {'a.md': 'first line\nThis has a teh slip.\n', 'b.md': 'And teh other.\n'})
+        self.scan = os.path.join(self.t.name, 'scan.tsv')
+        r = run('scan', '--repo', self.repo, '--tsv', self.scan)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def decide(self, action):
+        out = os.path.join(self.t.name, 'dec.tsv')
+        with open(self.scan) as f, open(out, 'w') as g:
+            for ln in f:
+                g.write(action + ln[ln.index('\t'):] if not ln.startswith('#') else ln)
+        return out
+
+    def read(self, n):
+        with open(os.path.join(self.repo, n)) as f:
+            return f.read()
+
+    def test_fix_applies_exactly(self):
+        r = run('apply', '--repo', self.repo, self.decide('fix'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read('a.md'), 'first line\nThis has a the slip.\n')
+        self.assertEqual(self.read('b.md'), 'And the other.\n')
+        self.assertIn('a.md', r.stdout)
+
+    def test_non_fix_rows_change_nothing(self):
+        for act in ('ask', 'word'):
+            r = run('apply', '--repo', self.repo, self.decide(act))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.read('b.md'), 'And teh other.\n')
+        self.assertIn('teh', self.read('.textfix-words'))
+
+    def test_dirty_file_refused_by_name(self):
+        write(self.repo, 'b.md', 'And teh other. edit by someone\n')
+        r = run('apply', '--repo', self.repo, self.decide('fix'))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('b.md', r.stderr)
+        self.assertEqual(self.read('b.md'), 'And teh other. edit by someone\n')
+        self.assertEqual(self.read('a.md'), 'first line\nThis has a the slip.\n')
+
+    def test_changed_line_refused(self):
+        dec = self.decide('fix')
+        write(self.repo, 'a.md', 'first line\nThis has a teh slip, edited.\n')
+        git(self.repo, 'commit', '-qam', 'edit')
+        r = run('apply', '--repo', self.repo, dec)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('changed', r.stderr)
+        self.assertEqual(self.read('a.md'), 'first line\nThis has a teh slip, edited.\n')
+        self.assertEqual(self.read('b.md'), 'And the other.\n')
+
+    def test_unknown_argument_prints_help_no_side_effect(self):
+        r = run('scan', '--repo', self.repo, '--bogus')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('usage', (r.stdout + r.stderr).lower())
+        r = run('frobnicate')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(git(self.repo, 'status', '--porcelain'), '')
+
+
+if __name__ == '__main__':
+    unittest.main()

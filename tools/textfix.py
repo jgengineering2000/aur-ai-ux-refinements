@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Jonathan George
+"""textfix -- list spelling and grammar candidates in the prose of a repository's tracked files, and apply a
+reviewed list of fixes.
+
+Model. F = the tracked files of a repository R. Each f in F has a kind k(f) and a prose extractor P_k that returns
+(line, masked) pairs: the text outside code (fences, inline code, URLs, link targets) for .md/.txt, the text nodes
+for .html, the comments and docstrings for code. The masked text has the same length as the line, with every
+non-prose character replaced by NUL, so a column in it is a column in the file. A candidate is (f, line, col, kind,
+word, suggestion) where kind is `spell` (aspell en_US, first suggestion, word not in W_R) or one of the grammar
+rules G. W_R = the lines of R/.textfix-words (terms, names, units; grammar phrases the project keeps). Paths
+matching R/.textfix-ignore (fnmatch, one per line) are not read. A decision is (action, candidate, hash(line)) with
+action in fix|word|ask; apply changes f[line][col:col+|word|] to suggestion only if action = fix, f was clean at
+the start of the run, and hash(line) equals the hash at scan time.
+
+    textfix.py scan  --repo DIR [--tsv FILE]        candidates on stdout, then a count per word; TSV skeleton to FILE
+    textfix.py apply --repo DIR DECISIONS           apply `fix` rows, add `word` rows to .textfix-words
+"""
+import argparse, ast, fnmatch, hashlib, html.parser, io, logging, os, re, subprocess, sys, time, tokenize
+
+LOG = logging.getLogger('textfix')
+MASK = '\x00'
+MAX_BYTES = 3 * 1024 * 1024
+C_LIKE = {'.rs', '.go', '.c', '.h', '.cc', '.cpp', '.hpp', '.js', '.ts', '.java', '.mjs'}
+HASH_LIKE = {'.sh', '.bash', '.pl', '.pm', '.rb', '.toml', '.yaml', '.yml', '.mk'}
+HASH_NAMES = {'Makefile', 'makefile'}
+HTML_SKIP = {'script', 'style', 'code', 'pre', 'svg', 'textarea', 'kbd', 'samp', 'tt'}
+INLINE_CODE = re.compile(r'(`+)(.+?)\1')
+URL = re.compile(r'(?:https?|ftp|file)://\S+|<[^>\s][^>]*>|\]\([^)]*\)|^\s*\[[^\]]*\]:\s*\S+')
+
+
+def sha(line):
+    return hashlib.sha1(line.encode('utf-8', 'replace')).hexdigest()[:8]
+
+
+def mask_span(s, a, b):
+    return s[:a] + MASK * (b - a) + s[b:]
+
+
+def mask_re(s, rx):
+    return rx.sub(lambda m: MASK * len(m.group(0)), s)
+
+
+def kind_of(name, text):
+    base = os.path.basename(name)
+    ext = os.path.splitext(base)[1].lower()
+    if ext in ('.md', '.txt'):
+        return 'text'
+    if ext in ('.html', '.htm'):
+        return 'html'
+    if ext == '.py':
+        return 'py'
+    if ext in C_LIKE:
+        return 'c'
+    if ext in HASH_LIKE or base in HASH_NAMES:
+        return 'hash'
+    if ext == '':
+        first = text.split('\n', 1)[0]
+        if first.startswith('#!'):
+            return 'py' if 'python' in first else 'hash'
+    return None
+
+
+def md_lines(text):
+    out, fence = [], None
+    for no, line in enumerate(text.split('\n'), 1):
+        st = line.lstrip()
+        m = re.match(r'(```+|~~~+)', st)
+        if m:
+            if fence is None:
+                fence = m.group(1)[0]
+            elif m.group(1)[0] == fence:
+                fence = None
+            continue
+        if fence is not None or line.startswith('\t'):
+            continue
+        out.append((no, mask_re(mask_re(line, INLINE_CODE), URL)))
+    return out
+
+
+def c_comments(text):
+    """Comments of C-like code: a small state machine over strings, chars, // and /* */."""
+    lines = text.split('\n')
+    out = []
+    in_block = False
+    in_str = None  # closing delimiter of a multi-line string: '"' or raw terminator
+    for no, line in enumerate(lines, 1):
+        masked = [MASK] * len(line)
+        i, n = 0, len(line)
+        while i < n:
+            if in_block:
+                j = line.find('*/', i)
+                end = n if j < 0 else j
+                masked[i:end] = line[i:end]
+                if j < 0:
+                    i = n
+                else:
+                    in_block = False
+                    i = j + 2
+                continue
+            if in_str is not None:
+                j = line.find(in_str, i)
+                if in_str == '"':
+                    k = i
+                    while k < n and line[k] != '"':
+                        k += 2 if line[k] == '\\' else 1
+                    j = k if k < n else -1
+                    in_str = None if j >= 0 else '"'
+                    i = n if j < 0 else j + 1
+                else:
+                    if j < 0:
+                        i = n
+                    else:
+                        i = j + len(in_str)
+                        in_str = None
+                continue
+            c = line[i]
+            two = line[i:i + 2]
+            if two == '//':
+                masked[i + 2:] = line[i + 2:]
+                break
+            if two == '/*':
+                in_block = True
+                i += 2
+                continue
+            m = re.match(r'r(#*)"', line[i:]) if c == 'r' and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == '_')) else None
+            if m:
+                in_str = '"' + m.group(1)
+                i += m.end()
+                continue
+            if c == '"':
+                in_str = '"'
+                i += 1
+                continue
+            if c == "'":
+                m = re.match(r"'(?:\\.[^']*|[^\\'])'", line[i:])
+                i += m.end() if m else 1
+                continue
+            i += 1
+        out.append((no, mask_re(''.join(masked), INLINE_CODE)))
+    return out
+
+
+def hash_comments(text):
+    out = []
+    for no, line in enumerate(text.split('\n'), 1):
+        if no == 1 and line.startswith('#!'):
+            continue
+        q, i, n, found = None, 0, len(line), None
+        while i < n:
+            c = line[i]
+            if q:
+                if c == '\\' and q == '"':
+                    i += 1
+                elif c == q:
+                    q = None
+            elif c in '"\'':
+                q = c
+            elif c == '#' and (i == 0 or line[i - 1].isspace()):
+                found = i
+                break
+            i += 1
+        if found is not None:
+            out.append((no, mask_re(MASK * (found + 1) + line[found + 1:], INLINE_CODE)))
+    return out
+
+
+def py_prose(text):
+    out = {}
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                no, col = tok.start
+                out[no] = MASK * (col + 1) + tok.string[1:]
+        tree = ast.parse(text)
+    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError) as e:
+        LOG.warning('python parse failed, comments up to the failure kept: %s', e)
+        tree = None
+    lines = text.split('\n')
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+                first = node.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                    for no in range(first.lineno, first.end_lineno + 1):
+                        out[no] = lines[no - 1]
+    res = []
+    for no in sorted(out):
+        s = out[no]
+        if no == first_doc_start(out, no):
+            pass
+        res.append((no, mask_re(s, INLINE_CODE)))
+    return res
+
+
+def first_doc_start(out, no):
+    return None
+
+
+class _Html(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.lines = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ('br', 'img', 'meta', 'link', 'hr', 'input'):
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.stack:
+            while self.stack and self.stack.pop() != tag:
+                pass
+
+    def handle_data(self, data):
+        if any(t in HTML_SKIP for t in self.stack):
+            return
+        no = self.getpos()[0]
+        for k, ln in enumerate(data.split('\n')):
+            self.lines.append((no + k, mask_re(mask_re(ln, INLINE_CODE), URL)))
+
+
+def html_lines(text):
+    p = _Html()
+    p.feed(text)
+    p.close()
+    return p.lines
+
+
+def prose_lines(name, text):
+    k = kind_of(name, text)
+    if k == 'text':
+        return md_lines(text) if name.lower().endswith('.md') else [(n, mask_re(l, URL)) for n, l in enumerate(text.split('\n'), 1)]
+    if k == 'html':
+        return html_lines(text)
+    if k == 'py':
+        return py_prose(text)
+    if k == 'c':
+        return c_comments(text)
+    if k == 'hash':
+        return hash_comments(text)
+    return []
+
+
+# ---- words -------------------------------------------------------------------------------------------------
+
+STRIP = '.,;:!?"\'()[]{}<>*_-—–‘’“”'
+BAD_CHUNK = re.compile(r'[/\\_=@#$%&+~^|:()\[\]{}<>*\x00]|\d|\w\.\w')
+
+
+def chunk_words(masked):
+    """(col, word) for each spell-checkable word of a masked line."""
+    out = []
+    for m in re.finditer(r'\S+', masked):
+        raw = m.group(0)
+        core = raw.strip(STRIP)
+        if not core or BAD_CHUNK.search(core):
+            continue
+        if raw.startswith('--') or (raw.startswith('-') and len(raw) > 1 and raw[1].isalpha()):
+            continue
+        start = m.start() + raw.index(core)
+        for p in re.finditer(r"[A-Za-z][A-Za-z']*", core):
+            w = p.group(0).strip("'")
+            if len(w) < 3 or w.isupper() or re.search(r'[a-z][A-Z]', w):
+                continue
+            out.append((start + p.start(), w))
+    return out
+
+
+def load_list(repo, name):
+    p = os.path.join(repo, name)
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding='utf-8') as f:
+        return [l.strip() for l in f if l.strip() and not l.startswith('#')]
+
+
+def aspell_suggest(ws):
+    """{word: first suggestion} for the words aspell rejects."""
+    if not ws:
+        return {}
+    data = '\n'.join(sorted(ws)) + '\n'
+    r = subprocess.run(['aspell', 'list', '-l', 'en_US'], input=data, capture_output=True, text=True, check=True)
+    bad = sorted(set(r.stdout.split()))
+    if not bad:
+        return {}
+    r = subprocess.run(['aspell', '-a', '-l', 'en_US'], input=''.join('^' + w + '\n' for w in bad),
+                       capture_output=True, text=True, check=True)
+    res, it = {}, iter(bad)
+    for ln in r.stdout.split('\n')[1:]:
+        if not ln:
+            continue
+        w = next(it, None)
+        if w is None:
+            break
+        if ln.startswith('&'):
+            res[w] = ln.split(':', 1)[1].split(',')[0].strip()
+        elif ln.startswith('#'):
+            res[w] = '?'
+        else:
+            LOG.warning('aspell answered %r for %r; treated as a hit with no suggestion', ln, w)
+            res[w] = '?'
+    return res
+
+
+# ---- grammar -----------------------------------------------------------------------------------------------
+
+W = r"[A-Za-z]+(?:'[A-Za-z]+)?"
+CONSONANT_SOUND = ('uni', 'use', 'usu', 'uti', 'uri', 'url', 'utf', 'usb', 'uuid', 'eu', 'one', 'once', 'ubiq', 'ura', 'ure', 'ute')
+SILENT_H = ('hour', 'honest', 'honor', 'honour', 'heir')
+A_STOP = {'and', 'are', 'any', 'as', 'at', 'is', 'in', 'if', 'of', 'on', 'to', 'it', 'its', 'or', 'out', 'our', 'into', 'onto', 'else', 'each', 'all', 'but'}
+ITS_BEFORE_CONTRACTION = ('a', 'an', 'the', 'not', 'been', 'being', 'easy', 'hard', 'possible', 'likely', 'worth')
+ITS_NOUN = ('own', 'value', 'name', 'size', 'type', 'parent', 'children', 'contents', 'owner', 'purpose', 'length', 'width', 'height', 'path')
+THAN_BEFORE = ('more', 'less', 'better', 'worse', 'larger', 'smaller', 'greater', 'fewer', 'higher', 'lower', 'bigger', 'faster', 'slower', 'rather', 'other', 'older', 'newer', 'longer', 'shorter')
+HYPHEN_PHRASES = ['well known', 'real world', 'single threaded', 'multi threaded', 'case insensitive', 'case sensitive',
+                  'read only', 'write only', 'full resolution', 'high level', 'low level', 'high resolution',
+                  'low resolution', 'up to date', 'long running', 'short lived', 'long lived', 'user facing',
+                  'first class', 'owner stated']
+HY_PREV = {'a', 'an', 'the', 'this', 'that', 'each', 'every', 'any', 'our', 'its', 'their', 'no', 'of', 'for', 'in', 'with', 'by', 'and', 'or'}
+HY_NEXT_STOP = {'is', 'are', 'was', 'were', 'be', 'been', 'and', 'or', 'to', 'in', 'on', 'at', 'of', 'for', 'the', 'a', 'an',
+                'by', 'with', 'it', 'as', 'that', 'which', 'from', 'when', 'if', 'but', 'then', 'only', 'so', 'this', 'these',
+                'those', 'than', 'too', 'not', 'will', 'can', 'may', 'must', 'does', 'do', 'has', 'have', 'had', 'we', 'you',
+                'they', 'he', 'she', 'i'}
+
+
+def _isw(s, i):
+    return i >= 0 and i < len(s) and (s[i].isalnum() or s[i] in "_'-")
+
+
+def grammar(masked):
+    """[(col, end, kind, word, suggestion)] for one masked line."""
+    out = []
+    lower = masked.lower()
+
+    def add(m_start, m_end, kind, word, sug):
+        out.append((m_start, m_end, kind, word, sug))
+
+    def whole(m):
+        return not _isw(masked, m.start() - 1) and not _isw(masked, m.end())
+
+    for m in re.finditer(r'\b(' + W + r')\s+\1\b', masked, re.I):
+        if whole(m) and m.group(1).lower() not in ('had', 'that') and len(m.group(1)) >= 2 and m.group(1).isalpha():
+            add(m.start(), m.end(), 'doubled', m.group(0), m.group(1))
+    for m in re.finditer(r'\b(an?)\s+(' + W + r')\b', masked, re.I):
+        if not whole(m) or m.group(1) not in ('a', 'an', 'A', 'An'):
+            continue
+        art, nxt = m.group(1), m.group(2)
+        nl = nxt.lower()
+        if nxt.isupper() or len(nxt) < 3 or nl in A_STOP:
+            continue
+        starts_vowel = nl[0] in 'aeiou' and not nl.startswith(CONSONANT_SOUND)
+        starts_vowel = starts_vowel or nl.startswith(SILENT_H)
+        if art.lower() == 'a' and starts_vowel:
+            if art == 'A' and not nxt.islower():
+                continue
+            sug = ('An' if art == 'A' else 'an') + masked[m.end(1):m.end()]
+            add(m.start(), m.end(), 'article', m.group(0), sug)
+        elif art.lower() == 'an' and not starts_vowel and not nxt[0].isupper():
+            sug = ('A' if art == 'An' else 'a') + masked[m.end(1):m.end()]
+            add(m.start(), m.end(), 'article', m.group(0), sug)
+    for m in re.finditer(r"\bits\s+(" + '|'.join(ITS_BEFORE_CONTRACTION) + r")\b", masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'its', m.group(0), "it's" + masked[m.start() + 3:m.end()])
+    for m in re.finditer(r"\bit's\s+(" + '|'.join(ITS_NOUN) + r")\b", masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'its', m.group(0), 'its' + masked[m.start() + 4:m.end()])
+    for m in re.finditer(r'\b(' + '|'.join(THAN_BEFORE) + r')\s+then\b', masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'then', m.group(0), m.group(1) + ' than')
+    for m in re.finditer(r"\b(to|will|would|could|can|might|must|should|never|won't|cannot)\s+loose\b", masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'loose', m.group(0), m.group(1) + ' lose')
+    for m in re.finditer(r'\b(is|are|too|very|become|becomes)\s+lose\b', masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'loose', m.group(0), m.group(1) + ' loose')
+    for m in re.finditer(r'\btheir\s+(is|are|was|were)\b', masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'there', m.group(0), 'there ' + m.group(1))
+    for m in re.finditer(r"\b(there|they're)\s+(own|respective|selves)\b", masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'there', m.group(0), 'their ' + m.group(2))
+    for m in re.finditer(r'\b(could|would|should|must|might)\s+of\b(?!\s+course)', masked, re.I):
+        if whole(m):
+            add(m.start(), m.end(), 'couldof', m.group(0), m.group(1) + ' have')
+    for ph in HYPHEN_PHRASES:
+        rx = r'\b(' + W + r')\s+(' + r'\s+'.join(ph.split()) + r')\s+(' + W + r')\b'
+        for m in re.finditer(rx, masked, re.I):
+            if m.group(1).lower() in HY_PREV and m.group(3).lower() not in HY_NEXT_STOP:
+                add(m.start(2), m.end(2), 'hyphen', m.group(2), re.sub(r'\s+', '-', m.group(2)))
+    return sorted(set(out))
+
+
+# ---- scan --------------------------------------------------------------------------------------------------
+
+def tracked(repo):
+    r = subprocess.run(['git', '-C', repo, 'ls-files', '-z'], capture_output=True, check=True)
+    return [p.decode('utf-8', 'surrogateescape') for p in r.stdout.split(b'\0') if p]
+
+
+def scan_repo(repo):
+    t0 = time.time()
+    LOG.info('grammar backend: rules (LanguageTool not used)')
+    wl = {w.lower() for w in load_list(repo, '.textfix-words')}
+    ignore = load_list(repo, '.textfix-ignore')
+    raw, skipped, nfiles = [], 0, 0
+    for name in tracked(repo):
+        if any(fnmatch.fnmatch(name, pat) for pat in ignore):
+            continue
+        path = os.path.join(repo, name)
+        try:
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            if os.path.getsize(path) > MAX_BYTES:
+                LOG.warning('skip %s: larger than %d bytes', name, MAX_BYTES)
+                skipped += 1
+                continue
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+        except (UnicodeDecodeError, OSError) as e:
+            LOG.debug('skip %s: %s', name, e)
+            skipped += 1
+            continue
+        if kind_of(name, text) is None:
+            continue
+        nfiles += 1
+        real = text.split('\n')
+        is_html = kind_of(name, text) == 'html'
+        for no, masked in prose_lines(name, text):
+            if no > len(real):
+                continue
+            line = real[no - 1]
+            for col, w in chunk_words(masked):
+                raw.append((name, no, col, 'spell', w, line, is_html))
+            for col, end, kind, word, sug in grammar(masked):
+                raw.append((name, no, col, kind, word, line, is_html, sug))
+    sug = aspell_suggest({r[4] for r in raw if r[3] == 'spell' and r[4].lower() not in wl})
+    out, seen = [], set()
+    for r in raw:
+        name, no, col, kind, word, line, is_html = r[:7]
+        if kind == 'spell':
+            if word.lower() in wl or word.lower().removesuffix("'s") in wl or word not in sug:
+                continue
+            s = sug[word]
+        else:
+            if word.lower() in wl:
+                continue
+            s = r[7]
+        if is_html:
+            m = re.search(r'(?<![\w-])' + re.escape(word) + r'(?![\w-])', line)
+            if not m:
+                continue
+            col = m.start()
+        key = (name, no, col, kind, word)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({'file': name, 'line': no, 'col': col, 'kind': kind, 'word': word, 'suggestion': s, 'hash': sha(line)})
+    out.sort(key=lambda c: (c['file'], c['line'], c['col']))
+    LOG.info('scan %s: %d files read, %d unreadable or oversized, %d candidates, %.1fs', os.path.basename(repo),
+             nfiles, skipped, len(out), time.time() - t0)
+    return out
+
+
+def cmd_scan(a):
+    cands = scan_repo(a.repo)
+    counts = {}
+    for c in cands:
+        print('%s:%d: %s: %s -> %s' % (c['file'], c['line'], c['kind'], c['word'], c['suggestion']))
+        counts[c['word']] = counts.get(c['word'], 0) + 1
+    print('# counts per word')
+    for w, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        print('# %6d  %s' % (n, w))
+    if a.tsv:
+        with open(a.tsv, 'w', encoding='utf-8') as f:
+            f.write('# action\tfile\tline\tcol\tkind\tword\tsuggestion\thash\n')
+            for c in cands:
+                f.write('\t'.join(['', c['file'], str(c['line']), str(c['col']), c['kind'], c['word'], c['suggestion'], c['hash']]) + '\n')
+    return 0
+
+
+# ---- apply -------------------------------------------------------------------------------------------------
+
+def dirty_paths(repo):
+    r = subprocess.run(['git', '-C', repo, 'status', '--porcelain=v1', '-z'], capture_output=True, check=True)
+    parts, out, i = r.stdout.decode('utf-8', 'surrogateescape').split('\0'), set(), 0
+    while i < len(parts):
+        e = parts[i]
+        if len(e) > 3:
+            out.add(e[3:])
+            if e[0] in 'RC':
+                i += 1
+                out.add(parts[i])
+        i += 1
+    return out
+
+
+def read_decisions(path):
+    rows = []
+    with open(path, encoding='utf-8') as f:
+        for n, ln in enumerate(f, 1):
+            ln = ln.rstrip('\n')
+            if not ln or ln.startswith('#'):
+                continue
+            p = ln.split('\t')
+            if len(p) < 8:
+                LOG.error('decisions %s:%d: %d columns, need 8; row ignored', path, n, len(p))
+                continue
+            rows.append({'action': p[0], 'file': p[1], 'line': int(p[2]), 'col': int(p[3]), 'kind': p[4], 'word': p[5],
+                         'suggestion': p[6], 'hash': p[7], 'row': n})
+    return rows
+
+
+def cmd_apply(a):
+    t0 = time.time()
+    rows = read_decisions(a.decisions)
+    dirty = dirty_paths(a.repo)
+    fixes = [r for r in rows if r['action'] == 'fix']
+    refused, changed, done, touched = set(), 0, 0, []
+    byfile = {}
+    for r in fixes:
+        byfile.setdefault(r['file'], []).append(r)
+    for name, rs in sorted(byfile.items()):
+        if name in dirty:
+            LOG.error('refused %s: uncommitted changes this run did not make; %d fix rows skipped', name, len(rs))
+            refused.add(name)
+            continue
+        path = os.path.join(a.repo, name)
+        with open(path, encoding='utf-8', newline='') as f:
+            lines = f.read().split('\n')
+        edited = False
+        # verify every row on a line against the scan-time text first, then edit from the right
+        for ln_no in sorted({r['line'] for r in rs}):
+            group = sorted([r for r in rs if r['line'] == ln_no], key=lambda r: -r['col'])
+            i = ln_no - 1
+            if not (0 <= i < len(lines)) or any(sha(lines[i]) != r['hash'] for r in group):
+                for r in group:
+                    LOG.error('%s:%d: line changed since the scan (row %d, %r -> %r); not touched', name, ln_no, r['row'], r['word'], r['suggestion'])
+                    changed += 1
+                continue
+            new = lines[i]
+            for r in group:
+                if new[r['col']:r['col'] + len(r['word'])] != r['word'] or not r['suggestion'] or r['suggestion'] == '?':
+                    LOG.error('%s:%d:%d: text %r is not at the column or no suggestion (%r); not touched', name, ln_no, r['col'], r['word'], r['suggestion'])
+                    changed += 1
+                    continue
+                new = new[:r['col']] + r['suggestion'] + new[r['col'] + len(r['word']):]
+                done += 1
+            if new != lines[i]:
+                lines[i] = new
+                edited = True
+        if edited:
+            with open(path, 'w', encoding='utf-8', newline='') as f:
+                f.write('\n'.join(lines))
+            touched.append(name)
+    added = sorted({r['word'].lower() for r in rows if r['action'] == 'word'})
+    if added:
+        have = load_list(a.repo, '.textfix-words')
+        merged = sorted(set(have) | set(added), key=str.lower)
+        with open(os.path.join(a.repo, '.textfix-words'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(merged) + '\n')
+    if touched:
+        sys.stdout.write(subprocess.run(['git', '-C', a.repo, 'diff', '--stat', '--', *touched], capture_output=True, text=True).stdout)
+    print('applied %d replacements in %d files; %d words added; %d rows refused for a changed line; skipped dirty files: %s'
+          % (done, len(touched), len(added), changed, ', '.join(sorted(refused)) or 'none'))
+    LOG.info('apply %s: %d replacements, %d files, %d words, %d changed-line refusals, %d dirty files, %.1fs',
+             os.path.basename(a.repo), done, len(touched), len(added), changed, len(refused), time.time() - t0)
+    return 3 if (refused or changed) else 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog='textfix.py', description=__doc__.split('\n\n')[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('scan')
+    s.add_argument('--repo', required=True)
+    s.add_argument('--tsv')
+    s = sub.add_parser('apply')
+    s.add_argument('--repo', required=True)
+    s.add_argument('decisions')
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format='textfix %(levelname)s %(message)s')
+    if not os.path.isdir(os.path.join(a.repo, '.git')) and not os.path.isfile(os.path.join(a.repo, '.git')):
+        print('textfix: %s is not a git repository' % a.repo, file=sys.stderr)
+        return 2
+    return cmd_scan(a) if a.cmd == 'scan' else cmd_apply(a)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
