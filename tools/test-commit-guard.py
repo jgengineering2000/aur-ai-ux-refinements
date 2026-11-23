@@ -29,6 +29,13 @@ USAGE = ("usage: test-commit-guard.py [-v|--verbose] [--module PATH]\n"
 # (line, expected number of findings, why). A flagged case writes its folder
 # as {Documents}, filled in at run time from the guard's PERSONAL_DIRS, so this
 # file's own text names no personal folder and passes the guard it tests.
+# (line, the one finding label expected or "" for none, why): checks which rule fired
+LABEL_CASES = [
+    ("alice" + "@" + "192.168.1.5", "user at host address", "user at IPv4 is its own finding"),
+    ("jdoe" + "@" + "example.com", "email address", "email keeps its label"),
+    ("mn_sony_tag2010e_c4728" + "@" + "00.10;x", "", "key with all-digit final label has no finding"),
+]
+
 CASES = [
     ("| AIFF | https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf |",
      0, "remote URL path holding Documents/ names nothing local"),
@@ -68,6 +75,13 @@ CASES = [
     ("alice" + "@" + "example.com", 1, "real email address stays flagged"),
     ("alice" + "@" + "mail.service.com", 1, "subdomain after .service stays flagged"),
     ("bob" + "@" + "ubuntu.com.example.org", 1, "subdomain after ubuntu.com stays flagged"),
+    ("mn_sony_tag2010e_c4728" + "@" + "00.10;x", 0, "dictionary key with an all-digit final label is not an email"),
+    ("abc" + "@" + "01.12;", 0, "dictionary key variant 01.12 is not an email"),
+    ("jdoe" + "@" + "example.com", 1, "plain email stays flagged"),
+    ("a.b" + "@" + "mail.example.co.uk", 1, "multi-label email stays flagged"),
+    ("alice" + "@" + "192.168.1.5", 1, "user at IPv4 address is flagged"),
+    ("foo" + "@" + "gnome.org", 0, "extension id is not an email"),
+    ("git" + "@" + "host:org/repo.git", 0, "scp-style git remote is not an email"),
     # Private IPv4 (owner ruling 2026-10-28, second): four parts exactly; not
     # counted when a neighbor is a double quote or semicolon, or a period
     # follows. Every other neighbor counts. {A} 10/8, {B} 172.16/12,
@@ -204,6 +218,14 @@ def main():
             fails += 1
         if not ok or verbose:
             print(f"{'ok  ' if ok else 'FAIL'} {why}: want {want}, got {len(found)}: {line}")
+    for line, label, why in LABEL_CASES:
+        found = guard.scan(repo, {"f.md": [(1, line)]}, [], print)
+        labels = sorted({f[3] for f in found})
+        ok = labels == [label] if label else not labels
+        if not ok:
+            fails += 1
+        if not ok or verbose:
+            print(f"{'ok  ' if ok else 'FAIL'} {why}: want {label!r}, got {labels}: {line}")
     wcases, tmp = worktree_cases()
     with tmp:
         for wrepo, line, want, why in wcases:
@@ -232,7 +254,7 @@ def main():
             if not ok:
                 fails += 1
                 print(f"FAIL {r.name}: shared leak check, want 1, got {len(found)}")
-    total = len(CASES) + len(wcases)
+    total = len(CASES) + len(LABEL_CASES) + len(wcases)
     print(f"\ntest-commit-guard: {total - fails}/{total} passed in "
           f"{time.perf_counter() - t0:.2f}s")
     return 1 if fails else 0

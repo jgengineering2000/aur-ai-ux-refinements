@@ -87,11 +87,15 @@ PII = [
     # and appears legitimately in any code that talks about remotes — flagging
     # it is the cry-wolf failure that teaches people to skip the guard. The
     # trailing ':' is what distinguishes a host from a mailbox.
+    # an email domain's final label holds a letter (RFC 1123 2.1); an all-digit label is a version or a key, never a host
     ("email address",
      re.compile(r"(?![\w.+-]+@(?:ubuntu\.com|gnome\.org|localhost)(?![\w-]|\.\w))"
                 r"(?![\w.+-]+@[\w.-]+\.(?:service|slice|scope|socket|timer|mount|target|path)(?![\w-]|\.\w))"
                 r"(?<![\w.+-])(?!git@[\w.-]+:)"
-                r"[\w.+-]+@[\w-]+\.[\w.]{2,}")),
+                r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z][\w-]+")),
+    # a user at a dotted-quad machine names a person and a host, so it keeps a finding of its own now the email rule needs a letter
+    ("user at host address",
+     re.compile(r"(?<![\w.+-])[\w.+-]+@(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")),
     ("personal tree reference",
      re.compile(rf"[~/]\s*(?:{'|'.join(PERSONAL_DIRS)})/")),
     ("private IPv4", re.compile(
