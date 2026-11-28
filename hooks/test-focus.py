@@ -1282,7 +1282,7 @@ def main():
     with fx() as d:
         f = Fx(d)
         ntrans(f)
-        f.human(NSID, "The recieve step is the the first. It runs once. Then stop for now", "2026-03-10T15:00:00.000Z")
+        f.human(NSID, "The recive step is the the first. It runs once. Then stop for now", "2026-03-10T15:00:00.000Z")
         f.human(NSID, "1 why\n2 why\nYou have it. Do it now.", "2026-03-11T15:00:00.000Z")
         def q(*a):
             return f.run(None, args=("quote", *a), stdin="", via_claude=False)
@@ -1310,9 +1310,64 @@ def main():
                     s = open(fp_, encoding="utf-8", errors="replace").read()
                 except OSError:
                     continue
-                if "recieve" in s and not n.endswith(".jsonl"):
+                if "recive" in s and not n.endswith(".jsonl"):
                     bad.append(fp_)
         check(not bad, "A: the owner's raw words are in no file or log the quote command wrote", bad)
+
+    # ---------------------------------------------------------------- R: a ruling recorded per bullet (a supervisor's reading of a slip by meaning)
+    RSRC = "There generalized rule is should hold. Both cases don't fail here."
+    RQ = "The generalized rule it should hold. Both cases do fail here."
+    RR = "; ruling: There=>The; ruling: is should=>it should; ruling: don't=>do"
+
+    def rtrans(f):
+        ntrans(f)
+        f.human(NSID, RSRC, "2026-03-10T15:00:00.000Z")           # line 6
+        f.human(NSID, "A tight reaggregation here.", "2026-03-11T15:00:00.000Z")   # line 7
+
+    with fx() as d:
+        f = Fx(d)
+        rtrans(f)
+
+        def rf(name, q, rulings):
+            return nfocus(f, name, secs=[("Foundation", ['- "{}" (transcript {} line 6, 2026-03-10{})'.format(q, NSID, rulings)])])[1]
+        r = nchk(f, rf("r1", RQ, ""))
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "R: a locked change (a negation, a function word of another group) is refused without a ruling", r)
+        r = nchk(f, rf("r2", RQ, RR))
+        check(r["rc"] == 0 and "3 rulings" in r["out"] and "0 corrections" in r["out"] and "don't=>do" in r["out"], "R: and accepted with a ruling naming each pair; the ok line lists rulings apart", r)
+        r = nchk(f, rf("r3", RQ.replace("do fail", "did fail"), "; ruling: There=>The; ruling: is should=>it should; ruling: don't=>do"))
+        check(r["rc"] == 1, "R: a ruling covers only its own pair (don't=>do does not allow don't=>did)", r)
+        r = nchk(f, rf("r4", RQ, RR + "; ruling: fail=>pass"))
+        check(r["rc"] == 1 and "stale" in r["err"] and "fail=>pass" in r["err"], "R: a ruling the bullet's match does not use is refused as stale", r)
+        r = nchk(f, rf("r5", RQ, "; ruling: is should=>it should; ruling: don't=>do"))
+        check(r["rc"] == 1 and "not verbatim" in r["err"], "R: a ruling list missing a needed pair is refused", r)
+        # GOAL.md takes the same syntax, in bullet and paragraph form
+        gg = f.goal("rg", quotes=((RQ, "transcript {} line 6".format(NSID)),), focus=False)
+        txt = Path(gg).read_text().replace("2026-11-12)", "2026-03-10" + RR + ")")
+        Path(gg).write_text(txt)
+        r = nchk(f, gg)
+        check(r["rc"] == 0 and "3 rulings" in r["out"], "R: GOAL.md accepts the same ruling syntax in bullet form", r)
+        para = txt.replace("- \"" + RQ, "\"" + RQ).replace("## The owner's words\n\n", "## The owner's words\n\n", 1)
+        Path(gg).write_text(para)
+        r = nchk(f, gg)
+        check(r["rc"] == 0, "R: and in paragraph form", r)
+        Path(gg).write_text(txt.replace("; ruling: There=>The", ""))
+        check(nchk(f, gg)["rc"] == 1, "R: GOAL.md refuses the same text when a needed ruling is missing")
+        # quote writes its rulings into the source group, so its output passes check
+        def q(*a):
+            return f.run(None, args=("quote", *a), stdin="", via_claude=False)
+        r = q(NSID, "6", "--ruling", "There=>The", "--ruling", "is should=>it should", "--ruling", "don't=>do")
+        check(r["rc"] == 0 and r["out"].strip() == '- "{}" (transcript cd01ef23 line 6, 2026-03-10{})'.format(RQ, RR), "R: quote --ruling writes the rulings into the source group it prints", r)
+        g, fp = nfocus(f, "rq", body=None, secs=[("Foundation", [r["out"].strip()])])
+        check(nchk(f, fp)["rc"] == 0, "R: quote's output passes check by construction")
+        r = q(NSID, "7", "--ruling", "re aggregation=>reaggregation")
+        check(r["rc"] == 0 and r["out"].strip() == '- "A tight reaggregation here." (transcript cd01ef23 line 7, 2026-03-11)' and "not needed" in r["err"],
+              "R: a ruling the corrected text does not need is not written into the source group, and is said so", r)
+        f.human(NSID, "The recive step runs once.", "2026-03-12T15:00:00.000Z")    # line 8
+        r = q(NSID, "8", "--ruling", "receive=>obtain")
+        check(r["rc"] == 1 and r["out"] == "" and "check" in r["err"], "R: quote refuses a text its own check would refuse (a ruling on words the owner did not type)", r)
+        r = q(NSID, "8")
+        check(r["rc"] == 0 and '"The receive step runs once."' in r["out"], "R: and prints the plain correction", r)
+
     # ---------------------------------------------------------------- speed
     with fx() as d:
         f = Fx(d)

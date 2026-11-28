@@ -54,6 +54,12 @@ Status: drafted by the supervisor ... (or: approved <date>)
   one), corrects spelling and grammar with textfix in memory (`tools/textfix.py prose`, stdin to stdout) and prints the bullet with the local date. The
   raw words are never written to a file or a log. A slip textfix cannot make (a real-word slip) is a `--ruling`, echoed so the report can list it
   as the supervisor's ruling, not textfix's. Without a LanguageTool backend a real-word slip is not detected, so read the quote through.
+- **Rulings, per bullet.** A slip the correction rules refuse (a negation such as "don't" typed for "do", a number, a function word of another
+  group) is accepted only where the bullet's source group names that exact pair after the date:
+  `(transcript a4bd2af5 line 15613, 2026-11-27; ruling: don't=>do; ruling: There=>The)`. The same syntax is valid in GOAL.md. A ruling is the
+  supervisor's reading of the slip by meaning, never textfix's; `check` lists rulings apart from corrections in its `ok:` line and refuses a ruling that
+  the bullet's match does not use (stale). A ruling covers only its own pair. `focus.py quote --ruling "from=>to"` (from = the owner's own words) writes
+  the rulings it needed into the source group it prints and refuses a text its own `check` would refuse, so its output passes `check` by construction.
 - The reprint must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
 - **Keeping it current.** Each reprint carries a status line, never a block: `FOCUS-STATUS: N owner message(s) since line L ...`, the owner messages
   of this session's transcript after the newest line the focus cites from it (every message `focus.py owner` extracts counts; there is no length

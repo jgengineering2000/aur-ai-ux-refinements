@@ -63,7 +63,8 @@ HELP = """usage: focus.py                      (hook mode: one hook JSON object 
        focus.py check GOAL.md         verify the grammar, that every quote is verbatim in its source and every date is the source's local day; also a FOCUS.md beside it
        focus.py check FOCUS.md        the same for a focus (quoted bullets), Foundation then Support, each newest first
        focus.py quote SESSION LINE [--sentences A-B[,C]] [--from WORDS] [--ruling "from=>to"]...
-                                      print the owner's words of that line as a corrected FOCUS.md bullet (textfix, in memory; nothing is written)
+                                      print the owner's words of that line as a corrected FOCUS.md bullet (textfix, in memory; nothing is written); the
+                                      rulings it needed go into the source group as `; ruling: from=>to` (check accepts a locked change only so)
        focus.py prune                 delete the caches of sessions whose process is gone
        focus.py -h | --help           this text
 exit 0 ok, 1 refused, 64 bad invocation
@@ -77,8 +78,8 @@ def heavy():
     import re as _re
     json, re, glob = _json, _re, _glob
     PASTED = re.compile(r"<pasted_content\b.*?</pasted_content>", re.S)
-    BULLET = re.compile(r'^- "(.*)" \((.+), (\d{4}-\d\d-\d\d)\)\s*$', re.S)
-    FRAG = re.compile(r'"(.*?)" \(([^()]+?), (\d{4}-\d\d-\d\d)\)', re.S)
+    BULLET = re.compile(r'^- "(.*)" \((.+), (\d{4}-\d\d-\d\d)((?:; ruling: [^;()]+=>[^;()]+)*)\)\s*$', re.S)
+    FRAG = re.compile(r'"(.*?)" \(([^()]+?), (\d{4}-\d\d-\d\d)((?:; ruling: [^;()]+=>[^;()]+)*)\)', re.S)
     SRC_PATH = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
     SRC_TR = re.compile(r"^transcript (?P<s>[0-9a-f-]{6,}) lines? (?P<a>\d+)(?:-(?P<b>\d+))?$")
 
@@ -468,8 +469,14 @@ def sections(text):
     return out
 
 
+def parse_rulings(tail):
+    """[(from, to)] of the `; ruling: from=>to` items that follow a source's date: the supervisor's reading, by meaning, of a slip the
+    correction rules refuse (a negation, a number, a function word of another group)"""
+    return [(a.strip(), b.strip()) for a, b in re.findall(r"; ruling: ([^;()]+?)=>([^;()]+)", tail or "")]
+
+
 def words(text, head=WORDS_H):
-    """([(quote, source, date)], [problem text]) of one owner's-words section: bullets, or (for the main section only) one
+    """([(quote, source, date, [(ruling from, to)])], [problem text]) of one owner's-words section: bullets, or (for the main section only) one
     paragraph of `"<quote>" (<source>, <date>)` fragments. Mixed forms and text outside a fragment are problems."""
     ws, bad = [], []
     for h, body in sections(text):
@@ -487,7 +494,7 @@ def words(text, head=WORDS_H):
                 continue
             para = " ".join(ln.strip() for ln in lines)
             for m in FRAG.finditer(para):
-                ws.append((m.group(1), m.group(2), m.group(3)))
+                ws.append((m.group(1), m.group(2), m.group(3), parse_rulings(m.group(4))))
             stray = FRAG.sub(" ", para).strip()
             if stray:
                 bad.append("stray text outside a fragment: " + stray[:120])
@@ -506,7 +513,7 @@ def words(text, head=WORDS_H):
         for it in items:
             m = BULLET.match(" ".join(it))
             if m:
-                ws.append((m.group(1), m.group(2), m.group(3)))
+                ws.append((m.group(1), m.group(2), m.group(3), parse_rulings(m.group(4))))
             else:
                 bad.append(" ".join(it)[:120])
     return ws, bad
@@ -583,7 +590,7 @@ def _sub_cost(q, s):
     return 1 if _same_word_fixed(qk, sk) else None
 
 
-def corrected_span(q, s):
+def corrected_span(q, s, rulings=()):
     """(corrections, [(from, to)]) of the cheapest alignment of the quote word list q to a contiguous span of the source word list s
     (every difference one correction), or None. Insertions/deletions are function words only; a join/split costs 1."""
     n, m = len(q), len(s)
@@ -614,6 +621,10 @@ def corrected_span(q, s):
                 a, b = s[j], s[j + 1]
                 if q[i][1] == a[1] + b[1] and not (a[1] in FUNC and b[1] in FUNC) and not any(_locked(*t) for t in (a, b)):
                     go(i + 1, j + 2, 1, (a[0] + " " + b[0], q[i][0]))
+            for ra, rb, rf, rt in rulings:                         # a ruling: exactly this source word(s) -> this quote word(s), never a locked-token rule
+                if i + len(rt) <= n and j + len(rf) <= m and [x[1] for x in q[i:i + len(rt)]] == [x[1] for x in rt] \
+                        and [x[1] for x in s[j:j + len(rf)]] == [x[1] for x in rf]:
+                    go(i + len(rt), j + len(rf), 0, (ra, rb, "ruling"))                  # a ruling is the supervisor's, not a correction: it costs none
             if i + 1 < n and j < m:                               # two quote words for one source word
                 a, b = q[i], q[i + 1]
                 if s[j][1] == a[1] + b[1] and not (a[1] in FUNC and b[1] in FUNC) and not any(_locked(*t) for t in (a, b)):
@@ -635,12 +646,14 @@ def max_corrections(n):
     return max(1, n // 2)
 
 
-def match_fragment(f, text):
-    """(True, [(from, to)]) when fragment f is in text verbatim or with corrections only, else (False, [])"""
+def match_fragment(f, text, rulings=()):
+    """(True, ops) when fragment f is in text verbatim or with corrections only, else (False, []). An op is (from, to) for a correction
+    and (from, to, "ruling") for a ruling `from=>to` of the bullet, which the match used (a ruling is the only way a locked token changes)"""
     if f in norm(text):
         return True, []
     q = _toks(f)
-    r = corrected_span(q, _toks(text)) if q else None
+    rl = [(a, b, _toks(a), _toks(b)) for a, b in rulings if _toks(a) and _toks(b)]
+    r = corrected_span(q, _toks(text), rl) if q else None
     if r is None or r[0] > max_corrections(len(q)):
         return False, []
     return True, r[1]
@@ -699,7 +712,7 @@ def focus_status(sid, tp, focus_texts):
         return None
     cited = []
     for txt in focus_texts:
-        for _, _, src, _, _ in focus_bullets(txt)[0]:
+        for _, _, src, _, _, _ in focus_bullets(txt)[0]:
             m = SRC_TR.match(src)
             if m and sid.startswith(m.group("s")):
                 cited.append(int(m.group("b") or m.group("a")))
@@ -896,11 +909,11 @@ FOCUS_BULLET = None
 
 
 def focus_bullets(text):
-    """([(section heading, quote, source, date, item text)], [problem text]) of a FOCUS.md: under each `## ` section a bullet is
+    """([(section heading, quote, source, date, item text, rulings)], [problem text]) of a FOCUS.md: under each `## ` section a bullet is
     `- "<quote>" (<source>, <YYYY-MM-DD>)`; a wrapped bullet continues until a blank line; any other text is a problem"""
     global FOCUS_BULLET
     if FOCUS_BULLET is None:
-        FOCUS_BULLET = re.compile(r'^"(.*)" \((.+), (\d{4}-\d\d-\d\d)\)$', re.S)
+        FOCUS_BULLET = re.compile(r'^"(.*)" \((.+), (\d{4}-\d\d-\d\d)((?:; ruling: [^;()]+=>[^;()]+)*)\)$', re.S)
     out, bad = [], []
     for h, body in sections(text)[1:]:
         if not h.startswith("## "):
@@ -920,7 +933,7 @@ def focus_bullets(text):
             t = norm(" ".join(it))
             m = FOCUS_BULLET.match(t)
             if m:
-                out.append((h, m.group(1), m.group(2), m.group(3), t))
+                out.append((h, m.group(1), m.group(2), m.group(3), t, parse_rulings(m.group(4))))
             elif re.search(r"\((?:transcript [^()]*?|[^()]*?:\d+(?:-\d+)?)\)$", t):
                 bad.append("bullet has no date: want - \"<quote>\" (<source>, <YYYY-MM-DD>): {}".format(t[:100]))
             else:
@@ -979,7 +992,7 @@ def check_focus_full(path):
         probs.append("no bullets")
     root = repo_root(os.path.dirname(os.path.abspath(path)))
     owners, stamps, times = {}, {}, {}
-    for h, q, src, date, it in bullets:
+    for h, q, src, date, it, rul in bullets:
         m = SRC_TR.match(src)
         t = None
         if m:
@@ -1004,11 +1017,14 @@ def check_focus_full(path):
         if tx is None:
             probs.append("source {!r} refused: {}".format(src, why))
             continue
+        used = set()
         for f in fragments(q):
-            good, fx = match_fragment(f, tx)
+            good, fx = match_fragment(f, tx, rul)
             if not good:
-                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected): {!r}".format(src, f[:100]))
-            fixes += [(src, x, y) for x, y in fx]
+                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected, nor by its rulings): {!r}".format(src, f[:100]))
+            fixes += [(src, x[0], x[1], "ruling" if len(x) == 3 else "") for x in fx]
+            used |= {(x[0], x[1]) for x in fx if len(x) == 3}
+        probs += ["ruling {}=>{} on {} is stale: the bullet's match does not use it".format(a, b, src) for a, b in rul if (a, b) not in used]
         times.setdefault(h, []).append((date, t, src))
     def older(x, y):
         """x is older than y: by local day, and within one day by timestamp when both are transcript lines"""
@@ -1062,7 +1078,7 @@ def check_goal_full(path):
     probs += ["malformed bullet or fragment (want - \"<verbatim>\" (<source>, <YYYY-MM-DD>), or a paragraph of such fragments): " + b for b in bad]
     root = repo_root(os.path.dirname(os.path.abspath(path)))
     stamps = {}
-    for q, src, date in ws:
+    for q, src, date, rul in ws:
         t, why = source_text(src, root)
         if t is None:
             probs.append("source {!r} refused: {}".format(src, why))
@@ -1070,11 +1086,14 @@ def check_goal_full(path):
         dp = date_problem(src, date, stamps)
         if dp:
             probs.append(dp)
+        used = set()
         for f in fragments(q):
-            ok, fx = match_fragment(f, t)
+            ok, fx = match_fragment(f, t, rul)
             if not ok:
-                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected): {!r}".format(src, f[:100]))
-            fixes += [(src, a, b) for a, b in fx]
+                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected, nor by its rulings): {!r}".format(src, f[:100]))
+            fixes += [(src, x[0], x[1], "ruling" if len(x) == 3 else "") for x in fx]
+            used |= {(x[0], x[1]) for x in fx if len(x) == 3}
+        probs += ["ruling {}=>{} on {} is stale: the bullet's match does not use it".format(a, b, src) for a, b in rul if (a, b) not in used]
     n = len(reprint_text([os.path.abspath(path)], "x"))
     if n > MAX_INJECT:
         probs.append("the reprint is {} characters; the platform moves an additionalContext over 10,000 to a file (limit {})".format(n, MAX_INJECT))
@@ -1363,7 +1382,7 @@ def injected_goals(s):
             out.append((path, focus_items(m.group(1))[0]))
         elif m:
             ws, _ = words(m.group(1))
-            out.append((path, [f for q, _, _ in ws for f in fragments(q)]))
+            out.append((path, [f for q, _, _, _ in ws for f in fragments(q)]))
     return out
 
 
@@ -1687,10 +1706,28 @@ def cli_quote(args):
             return 1
         out = out.replace(a_, b_, 1)
         sys.stderr.write("focus: quote: ruling (the supervisor's, not textfix's) {}=>{}\n".format(a_, b_))
+    # the printed bullet must pass `check` by construction: verify it against the raw line with the same matcher, and write into the source
+    # group only the rulings the match uses (a ruling it does not use would be refused as stale)
+    raw_src, _why = source_text("transcript {} line {}".format(sess, n), None)
+    used, bad = set(), []
+    for fr in fragments(out):
+        good, fx = match_fragment(fr, raw_src or "", rl)
+        if not good:
+            bad.append(fr[:80])
+        used |= {(x[0], x[1]) for x in fx if len(x) == 3}
+    if bad:
+        sys.stderr.write("focus: quote: nothing printed: `check` would refuse this text, which is not the line's words with corrections only "
+                         "(a negation, a number or a function word of another group needs a --ruling \"from=>to\" naming the owner's own words): {!r}\n".format(bad[0]))
+        log("ERROR", "-", "cli-quote", "check-would-refuse", transcript=sess, line=n, fragments=len(bad), route="nothing printed")
+        return 1
+    for a_, b_ in rl:
+        if (a_, b_) not in used:
+            sys.stderr.write("focus: quote: ruling {}=>{} is not needed (the text matches without it), so it is not written into the source group\n".format(a_, b_))
+    tail = "".join("; ruling: {}=>{}".format(a_, b_) for a_, b_ in rl if (a_, b_) in used)
     if "textfix prose: lt" not in r.stderr:
         sys.stderr.write("focus: quote: read the quote through once: a real-word slip (a wrong word that is a real word) is not detected without a "
                          "LanguageTool backend; apply it with --ruling\n")
-    sys.stdout.write('- "{}" (transcript {} line {}, {})\n'.format(out.strip(), sess, n, local_day(ts)))
+    sys.stdout.write('- "{}" (transcript {} line {}, {}{})\n'.format(out.strip(), sess, n, local_day(ts), tail))
     log("INFO", "-", "cli-quote", "printed", transcript=sess, line=n, groups=len(groups), rulings=len(rl), corrections=len(r.stderr.splitlines()))
     return 0
 
@@ -1762,8 +1799,11 @@ def main():
             return 1
         with open(rest[0], encoding="utf-8") as fh:
             nq = len(focus_bullets(fh.read())[0]) if is_focus(rest[0]) else len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))
-        sys.stdout.write("ok: {} quotes in their sources, {} corrections{}\n".format(
-            nq, len(fixes), ": " + "; ".join("{}: {} -> {}".format(sr, a or "(none)", b or "(none)") for sr, a, b in fixes) if fixes else ""))
+        corr = [x for x in fixes if not x[3]]
+        rul = [x for x in fixes if x[3]]
+        sys.stdout.write("ok: {} quotes in their sources, {} corrections{}{}\n".format(
+            nq, len(corr), ": " + "; ".join("{}: {} -> {}".format(sr, a or "(none)", b or "(none)") for sr, a, b, _ in corr) if corr else "",
+            "; {} rulings: ".format(len(rul)) + "; ".join("{}: {}=>{}".format(sr, a, b) for sr, a, b, _ in rul) if rul else ""))
         return 0
     if cmd == "prune" and not rest:
         sys.stdout.write("pruned {}\n".format(len(prune())))
