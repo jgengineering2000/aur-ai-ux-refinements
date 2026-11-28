@@ -46,6 +46,27 @@ owner reads it. A hook's `systemMessage` does not show in the VS Code panel (mea
 - Take quotes from the raw message, never from a summary, a recap or a supervisor's paraphrase.
 - The reprint (the file minus the Checks and full-list sections) must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
 
+## FOCUS.md: the owner's latest direction (owner ruling 2026-11-27, transcript a4bd2af5 line 15882; stated here in our words, not quoted)
+
+The owner's ruling: the reprint every 80k tokens carries the focus, not the goal. The goal is the complete target and stays in GOAL.md.
+The focus is the owner's latest strategic direction plus a tight, non-redundant re-aggregation of the earlier direction, so the
+supervisor does not drop the ball between directions.
+
+- **What it is for.** GOAL.md = the complete target. FOCUS.md = the owner's latest direction first, then the earlier direction restated
+  tightly, one idea once. It is a restatement, so its words are not checked against the sources; only that each source is an owner message.
+- **Who writes it.** The supervisor, beside the GOAL.md, rewritten at each new strategic direction from the owner. Its `Status:` paragraph
+  says `drafted` (by the supervisor, wording not yet approved) until the owner approves it, then `approved <date>`.
+- **Grammar.** `# Focus: <thread>`; a `Status: drafted ...` or `Status: approved ...` paragraph; then `## ` sections of bullets (a paragraph counts as one bullet). Every
+  bullet ends with a source group: `(transcript <session prefix> line N)` or `lines N, M, ...`; several transcripts are separated by `; `.
+  Every cited line must be an owner message in that transcript (the lines `focus.py owner <session>` prints). The reprint must stay under
+  9,800 characters. `focus.py check FOCUS.md` verifies it; `check GOAL.md` also checks a FOCUS.md beside it.
+- **What the reprint now carries.** When a bound GOAL.md has a FOCUS.md beside it, every reprint (on bind, after the session's own
+  compaction, each 80k tokens) carries the FOCUS.md in place of the goal, read fresh each time, and the link line is FOCUS.md's path.
+  A FOCUS.md edited since the session's last reprint (by hash) is reprinted at the next tool call. The Stop hook reads back every bullet
+  (whitespace may differ). Without a FOCUS.md, nothing changes. `bind` prints a `focus: <path>` line after the bound lines and refuses,
+  binding nothing, when the FOCUS.md fails `check`. Each reprint's `focus.log` line names `source=FOCUS.md` or
+  `source=GOAL.md (no FOCUS.md beside it)`.
+
 ## Procedure
 
 1. Run `~/.claude/focus.py owner <session-id>` for the session where the owner spoke. It prints what the owner typed (no tool results, hook text,

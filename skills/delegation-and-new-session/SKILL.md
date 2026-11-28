@@ -117,7 +117,8 @@ without being remembered. For any project with a long-running goal:
 - **The goal file (`GOAL.md`).** The owner's own words, each quote with its raw source (file and line, or transcript and line) and its
   date, taken from the raw message and never from a summary. Drafted text sits in a last section, Working notes, labeled by status (proposed, or approved by the owner on a date). Nothing else.
   The `focus` skill (`skills/focus/SKILL.md`) writes it, checks every quote against its source, binds it to a session, reprints it
-  in the reply every 80k tokens of context and after a compaction, and reads the reply back (hook `hooks/focus.py`).
+  in the reply every 80k tokens of context and after a compaction, and reads the reply back (hook `hooks/focus.py`). A `FOCUS.md` beside
+  it (the owner's latest direction plus a tight re-aggregation of the earlier, written by the supervisor at each new direction) is reprinted in the goal's place.
 - **The checks at every worker start.** The brief check (the brief states its class, site and kind, its predicted result with a time,
   the comparison that will check it, and its landing gate; work that closes nothing names the run it unblocks; a brief that lists the
   items to be solved is refused), the pace check (predicted against actual since the first build line), and the prediction against the

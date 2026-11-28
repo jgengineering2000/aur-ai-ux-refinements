@@ -985,6 +985,124 @@ def main():
             r = f.run(None, args=args, stdin="", via_claude=False)
             check(r["rc"] == 64 and "usage" in r["err"], "`{}` is refused with help and exit 64".format(" ".join(args)), r)
 
+    # ---------------------------------------------------------------- FOCUS.md beside a GOAL.md
+    FB1 = "Trace one failing case and one working case to the line where they part"
+    FB2 = "Do less at once: one case, one divergence"
+
+    def fgoal(f, name, bullets=None, status="Status: drafted by the supervisor, not yet approved.", head=None, extra=""):
+        """a thread dir with a goal and a FOCUS.md; sources cite the synthetic transcript ab12cd34 (lines 1 and 3 are the owner's)"""
+        g = f.goal(name)
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True, exist_ok=True)
+        if not (tdir / "ab12cd34.jsonl").exists():
+            hum = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": "owner direction one"}}
+            asst = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "an answer"}]}}
+            hum3 = dict(hum, message={"role": "user", "content": "owner direction two"})
+            (tdir / "ab12cd34.jsonl").write_text("\n".join(json.dumps(o) for o in (hum, asst, hum3)) + "\n")
+        bullets = bullets if bullets is not None else ["{} (transcript ab12cd34 lines 1, 3).".format(FB1), "{} (transcript ab12cd34 line 3).".format(FB2)]
+        body = (head or "# Focus: {}".format(name)) + "\n\n" + status + "\n\n## Now\n\n" + "\n".join("- " + b for b in bullets) + "\n" + extra
+        (Path(g).parent / "FOCUS.md").write_text(body)
+        return g, str(Path(g).parent / "FOCUS.md")
+
+    def logs(f, needle):
+        return [l for l in f.log() if needle in l]
+    with fx() as d:
+        f = Fx(d)
+        g, fp = fgoal(f, "fa")
+        r = f.bind("fs1", g, tokens=10000)
+        ctx = ctx_of(r)
+        check(paths_in(ctx) == [fp] and FB1 in ctx and FB2 in ctx and QUOTE1 not in ctx and "our notes" not in ctx,
+              "bind with a FOCUS.md beside the goal reprints the focus in place of the goal", ctx[:300])
+        check("focus" in ctx.split("FOCUS-BEGIN")[0].lower() and "the goal is reprinted" not in ctx and ctx.rstrip().endswith("[{}]({})".format(fp, fp)),
+              "the instruction text says focus and ends with FOCUS.md's path as the link line", ctx[:200])
+        out = f.cli("focus.py bind {}".format(g))
+        check("focus: {}".format(fp) in out.splitlines() and out.splitlines()[:2] == ["focus: bind 1", "bound: {}".format(g)], "bind prints a `focus: <path>` line after the bound lines", out)
+        check(any("event=bind" in l and "source=" in l and "FOCUS.md" in l for l in f.log()), "the bind's log line names source=FOCUS.md", f.log()[-3:])
+        # after the session's own compaction
+        f.run(f.ev("SessionStart", "fs1", source="compact"))
+        f.append("fs1", {"type": "system", "subtype": "compact_boundary"})
+        rc = f.post("fs1")
+        check(paths_in(ctx_of(rc)) == [fp] and FB1 in ctx_of(rc) and "compaction" in ctx_of(rc), "the focus is reprinted after the session's own compaction", rc["out"][:200])
+        check(any("reprint-after-compaction" in l and "source=" in l and "FOCUS.md" in l for l in f.log()), "the compaction reprint's log line names its source", f.log()[-3:])
+        # the 80k cadence
+        f.asst("fs1", tokens=100000)
+        f.post("fs1")                                   # the compaction left c_last unknown: this call seeds it
+        f.asst("fs1", tokens=180000)
+        rcad = f.post("fs1")
+        check(paths_in(ctx_of(rcad)) == [fp] and FB2 in ctx_of(rcad), "the focus is reprinted at +80k", rcad["out"][:200])
+        check(any("rule=cadence" in l and "source=" in l and "FOCUS.md" in l for l in f.log()), "the cadence reprint's log line names its source", f.log()[-3:])
+    with fx() as d:
+        f = Fx(d)
+        g, fp = fgoal(f, "fb")
+        f.bind("fe", g, tokens=10000)
+        f.asst("fe", tokens=11000)
+        check(ctx_of(f.post("fe")) == "", "an unedited focus is not reprinted at the next call")
+        Path(fp).write_text(Path(fp).read_text().replace(FB2, "Do far less at once"))
+        f.asst("fe", tokens=12000)
+        r = f.post("fe")
+        check(paths_in(ctx_of(r)) == [fp] and "Do far less at once" in ctx_of(r), "an edited focus is reprinted at the next tool call", r["out"][:200])
+        f.asst("fe", tokens=13000)
+        check(ctx_of(f.post("fe")) == "", "and not again until it is edited again")
+    # read-back
+    with fx() as d:
+        f = Fx(d)
+        g, fp = fgoal(f, "fc")
+        f.human("fr", "go")
+        r = f.bind("fr", g, tokens=10000)
+        f.inject("fr", ctx_of(r))
+        f.asst("fr", tokens=11000, text="focus: " + FB1)
+        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message="focus: " + FB1))
+        check('"block"' in r["out"] and FB2[:30] in r["out"] and "focus" in r["out"].lower(), "a reply missing a focus bullet is sent back once, naming it", r["out"][:300])
+        full = "the focus:\n- {}   (transcript ab12cd34 lines 1,\n 3).\n- {} (transcript ab12cd34 line 3).".format(FB1, FB2)
+        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message=full))
+        check(r["out"] == "", "a reply with every bullet, whitespace differing, is let through", r["out"][:200])
+        f.human("fr2", "go")
+        r = f.bind("fr2", g, tokens=10000)
+        f.inject("fr2", ctx_of(r))
+        r = f.run(f.ev("Stop", "fr2", stop_hook_active=False, last_assistant_message="{}\n{}".format(FB1, FB2)))
+        check('"block"' in r["out"], "a bullet quoted without its source group is a miss", r["out"][:200])
+        r = f.run(f.ev("Stop", "fr2", stop_hook_active=True, last_assistant_message="still nothing"))
+        check(r["out"] == "" and any("owed-after-block-allowed" in l and "level=ERROR" in l for l in f.log()), "after the send-back the miss is an ERROR in the log and the stop passes", f.log()[-2:])
+    # check
+    with fx() as d:
+        f = Fx(d)
+        g, fp = fgoal(f, "fd")
+
+        def chk(path):
+            return f.run(None, args=("check", path), stdin="", via_claude=False)
+        r = chk(fp)
+        check(r["rc"] == 0 and "ok" in r["out"], "check FOCUS.md accepts a well-formed focus", r)
+        r = chk(g)
+        check(r["rc"] == 0, "check GOAL.md with a good sibling FOCUS.md passes", r)
+        cases = [
+            ("a bullet with no source", ["{} (transcript ab12cd34 line 1).".format(FB1), FB2 + "."], "source", {}),
+            ("a source that is an assistant line", ["{} (transcript ab12cd34 line 2).".format(FB1)], "owner message", {}),
+            ("a line past the end of the transcript", ["{} (transcript ab12cd34 line 9).".format(FB1)], "owner message", {}),
+            ("an unknown transcript", ["{} (transcript ffffffff line 1).".format(FB1)], "transcript", {}),
+            ("no Status paragraph", None, "Status", {"status": "Notes: none."}),
+            ("a wrong first heading", None, "# Focus:", {"head": "# Goal: fd"}),
+            ("a focus over 9,800 characters", ["{} {} (transcript ab12cd34 line 1).".format(FB1, "w" * 10000)], "9,800", {}),
+        ]
+        for label, bl, want, kw in cases:
+            g2, fp2 = fgoal(f, "fx", bullets=bl, **kw)
+            r = chk(fp2)
+            check(r["rc"] == 1 and want in r["err"], "check refuses {}".format(label), r)
+        g2, fp2 = fgoal(f, "fx", bullets=["{} (transcript ab12cd34 line 1).".format(FB1), FB2 + "."])
+        r = chk(g2)
+        check(r["rc"] == 1 and "source" in r["err"], "check GOAL.md refuses when its sibling FOCUS.md is bad", r)
+        g3, fp3 = fgoal(f, "fy", bullets=["{} (transcript ab12cd34 line 1; transcript ab12cd34 lines 3, 1).".format(FB1)])
+        check(chk(fp3)["rc"] == 0, "several transcripts in one source group, separated by `; `, are accepted")
+        r = f.run(None, args=("bind", g2), stdin="", via_claude=False)
+        check(r["rc"] == 1 and r["out"] == "" and "source" in r["err"], "bind refuses a FOCUS.md that fails check, printing no binding", r)
+    # a goal without a FOCUS.md is unchanged
+    with fx() as d:
+        f = Fx(d)
+        g1 = f.goal("plain")
+        r = f.bind("pl", g1, tokens=10000)
+        out = f.cli("focus.py bind {}".format(g1))
+        check(QUOTE1 in ctx_of(r) and paths_in(ctx_of(r)) == [g1] and "focus: " not in out.replace("focus: bind", ""), "a goal with no FOCUS.md reprints as before and bind prints no focus line", out)
+        check(any("source=" in l and "GOAL.md (no FOCUS.md beside it)" in l for l in f.log()), "its log line names source=GOAL.md (no FOCUS.md beside it)", f.log()[-2:])
+
     # ---------------------------------------------------------------- speed
     with fx() as d:
         f = Fx(d)
