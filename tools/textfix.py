@@ -15,6 +15,7 @@ action in fix|word|except|ask; apply changes f[line][col:col+|word|] to suggesti
 the start of the run, and hash(line) equals the hash at scan time.
 
     textfix.py scan  --repo DIR [--tsv FILE]        candidates on stdout, then a count per word; TSV skeleton to FILE
+    textfix.py prose                                text on stdin, corrected text on stdout, candidates on stderr; no file is read or written
     textfix.py apply --repo DIR DECISIONS           apply `fix` rows; `word` (spelling only) extends .textfix-words;
                                                     `except` exempts one line in .textfix-except (a deliberate grammar case, or a proper name
                                                     or title keeping its own spelling), until the line changes
@@ -789,17 +790,57 @@ def cmd_apply(a):
     return 3 if (refused or changed or refused_rows) else 0
 
 
+def prose_fix(text):
+    """(corrected text, [(kind, word, suggestion)]): the spelling and grammar candidates of text applied, first suggestion each, line
+    by line, in memory; no file is read or written. A real-word slip no rule or backend sees is left as typed."""
+    out, cands = [], []
+    backend = lt_discover()
+    for ln in text.split('\n'):
+        edits = []
+        for col, w in chunk_words(ln):
+            edits.append((col, col + len(w), 'spell', w))
+        sug = aspell_suggest({e[3] for e in edits if e[2] == 'spell'})
+        edits = [(a, b, k, w, sug[w]) for a, b, k, w in edits if w in sug and sug[w] != '?']
+        edits += [(a, b, k, w, s) for a, b, k, w, s in grammar(ln)]
+        if backend:
+            for c in lt_candidates(backend, [('prose', 1, ln)]):
+                cands.append(('lt', c[4], c[5]))
+        taken, res = [], ln
+        for a, b, k, w, s in sorted(edits, key=lambda e: -e[0]):
+            if any(a < tb and ta < b for ta, tb in taken):
+                continue
+            taken.append((a, b))
+            if ln[a:b][:1].isupper() and s[:1].islower():
+                s = s[0].upper() + s[1:]
+            res = res[:a] + s + res[b:]
+            cands.append((k, w, s))
+        out.append(res)
+    return '\n'.join(out), cands
+
+
+def cmd_prose(a):
+    text = sys.stdin.read()
+    fixed, cands = prose_fix(text)
+    sys.stdout.write(fixed)
+    for k, w, s in cands:
+        print('textfix prose: %s %r -> %r' % (k, w, s), file=sys.stderr)
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog='textfix.py', description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('scan')
     s.add_argument('--repo', required=True)
     s.add_argument('--tsv')
+    sub.add_parser('prose')
     s = sub.add_parser('apply')
     s.add_argument('--repo', required=True)
     s.add_argument('decisions')
     a = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format='textfix %(levelname)s %(message)s')
+    logging.basicConfig(level=logging.WARNING if a.cmd == 'prose' else logging.INFO, stream=sys.stderr, format='textfix %(levelname)s %(message)s')
+    if a.cmd == 'prose':
+        return cmd_prose(a)
     if not os.path.isdir(os.path.join(a.repo, '.git')) and not os.path.isfile(os.path.join(a.repo, '.git')):
         print('textfix: %s is not a git repository' % a.repo, file=sys.stderr)
         return 2

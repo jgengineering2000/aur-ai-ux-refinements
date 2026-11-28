@@ -368,5 +368,42 @@ class Apply(unittest.TestCase):
         self.assertEqual(git(self.repo, 'status', '--porcelain'), '')
 
 
+class Prose(unittest.TestCase):
+    """`prose`: text on stdin, corrected text on stdout, candidates on stderr; no file is read or written, so the words of a
+    message that must never be recorded raw can be corrected in memory"""
+
+    def prose(self, text, *extra, cwd=None):
+        return subprocess.run([sys.executable, TOOL, 'prose', *extra], input=text, capture_output=True, text=True, cwd=cwd)
+
+    def test_corrects_spelling_and_grammar(self):
+        r = self.prose("The recieve step is the the first. Its the end of a full resolution run.\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "The receive step is the first. It's the end of a full-resolution run.\n")
+
+    def test_candidates_listed_on_stderr(self):
+        r = self.prose("a recieve slip\n")
+        self.assertIn('recieve', r.stderr)
+        self.assertIn('receive', r.stderr)
+
+    def test_clean_text_unchanged_and_silent(self):
+        r = self.prose("Nothing to fix here.\n")
+        self.assertEqual((r.returncode, r.stdout, r.stderr.strip()), (0, "Nothing to fix here.\n", ''))
+
+    def test_writes_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.prose("a recieve slip\n", cwd=d)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_unknown_argument_prints_help_no_output(self):
+        r = self.prose("a recieve slip\n", '--bogus')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, '')
+        self.assertIn('usage', (r.stdout + r.stderr).lower())
+
+    def test_no_git_repository_needed(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.prose("a recieve slip\n", cwd=d).returncode, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

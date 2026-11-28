@@ -30,6 +30,8 @@ DRIVER = (
 )
 QUOTE1 = "Make the picture closer to the original and say so plainly"
 QUOTE2 = "never reprint a thing the owner did not ask for"
+B1 = '"{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE1)      # a FOCUS.md bullet as the fixture's goal() writes it
+B2 = '"{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE2)
 
 
 class Fx:
@@ -49,10 +51,10 @@ class Fx:
 
     def env(self):
         e = dict(os.environ)
-        e.update(HOME=str(self.home), XDG_STATE_HOME=str(self.state))
+        e.update(HOME=str(self.home), XDG_STATE_HOME=str(self.state), TZ="Etc/GMT+6")   # UTC-6: a late-evening UTC stamp is the day before
         return e
 
-    def goal(self, name, quotes=((QUOTE1, "docs/src.md:2"),), ours="our notes"):
+    def goal(self, name, quotes=((QUOTE1, "docs/src.md:2"),), ours="our notes", focus=True):
         d = self.repo / name
         d.mkdir(parents=True, exist_ok=True)
         body = "# Goal: {}\n\n## The owner's words\n\n".format(name)
@@ -60,6 +62,10 @@ class Fx:
             body += '- "{}" ({}, 2026-11-12)\n'.format(q, src)
         body += "\n## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Working notes\n\n{}\n".format(ours)
         (d / "GOAL.md").write_text(body)
+        if focus:                                    # the reprint carries only a FOCUS.md: one of the same quotes, the owner's words
+            fb = "# Focus: {}\n\nStatus: drafted by the supervisor, not yet approved.\n\n## Foundation\n\n".format(name)
+            fb += "".join('- "{}" ({}, 2026-11-12)\n'.format(q, src) for q, src in quotes)
+            (d / "FOCUS.md").write_text(fb)
         return str(d / "GOAL.md")
 
     # ---- running
@@ -119,8 +125,11 @@ class Fx:
         self.result(sid, tu, out=out)
         return r
 
-    def human(self, sid, text):
-        self.append(sid, {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": text}})
+    def human(self, sid, text, ts=None):
+        o = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": text}}
+        if ts:
+            o["timestamp"] = ts
+        self.append(sid, o)
 
     def inject(self, sid, text):
         self.append(sid, {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [text], "hookName": "PostToolUse:Bash", "hookEvent": "PostToolUse"}})
@@ -177,6 +186,16 @@ def paths_in(text):
     return [l.split(": ", 1)[1] for l in text.splitlines() if l.startswith("FOCUS-GOAL-PATH: ")]
 
 
+def fof(goal):
+    """the FOCUS.md beside a goal: the file a reprint of that goal names"""
+    return str(Path(goal).parent / "FOCUS.md")
+
+
+def goals_of(text):
+    """the GOAL.md beside each FOCUS.md a reprint carries (the fixtures' goals are bound; the reprint names their FOCUS.md)"""
+    return [p[:-len("FOCUS.md")] + "GOAL.md" if p.endswith("FOCUS.md") else p for p in paths_in(text)]
+
+
 def me():
     with open("/proc/{}/stat".format(os.getpid()), "rb") as fh:
         raw = fh.read().decode()
@@ -213,20 +232,21 @@ def main():
         f = Fx(d)
         g1, g2 = f.goal("one"), f.goal("two", ours="other notes")
         r1, r2 = f.bind("s1", g1, tokens=10000), f.bind("s2", g2, tokens=10000)
-        check(paths_in(ctx_of(r1)) == [g1] and paths_in(ctx_of(r2)) == [g2], "bind reprints only the session's own goal", (r1["out"][:200], r2["out"][:200]))
-        check("our notes" in ctx_of(r1) and "other notes" not in ctx_of(r1), "the reprint carries the Working notes section of its own goal only")
-        check("auditor card" not in ctx_of(r1) and "closer to the original" in ctx_of(r1), "the checks section is left out of the reprint, the owner's words are in")
+        check(goals_of(ctx_of(r1)) == [g1] and goals_of(ctx_of(r2)) == [g2], "bind reprints only the session's own goal", (r1["out"][:200], r2["out"][:200]))
+        check("our notes" not in ctx_of(r1) and "other notes" not in ctx_of(r1) and "our notes" not in ctx_of(r2) and "other notes" not in ctx_of(r2),
+              "the reprint never carries a goal's Working notes: only the focus")
+        check("auditor card" not in ctx_of(r1) and "closer to the original" in ctx_of(r1), "the checks section is not in the reprint, the owner's words are")
         f.asst("s1", tokens=95000)
         f.asst("s2", tokens=95000)
         a, b = f.post("s1"), f.post("s2")
-        check(paths_in(ctx_of(a)) == [g1] and paths_in(ctx_of(b)) == [g2], "each session reprints only its own goal at the cadence", (a["out"][:100], b["out"][:100]))
+        check(goals_of(ctx_of(a)) == [g1] and goals_of(ctx_of(b)) == [g2], "each session reprints only its own goal at the cadence", (a["out"][:100], b["out"][:100]))
         f.asst("s3", tokens=10000)
         r3 = f.bind("s3", g1, tokens=10000)
         r1b = f.bind("s1", g1, tokens=100000)
-        check(paths_in(ctx_of(r3)) == [g1] and paths_in(ctx_of(r1b)) == [g1], "two sessions bound to one goal both reprint it")
+        check(goals_of(ctx_of(r3)) == [g1] and goals_of(ctx_of(r1b)) == [g1], "two sessions bound to one goal both reprint it")
         f.asst("s1", tokens=190000)
         f.asst("s3", tokens=100000)
-        check(paths_in(ctx_of(f.post("s1"))) == [g1] and paths_in(ctx_of(f.post("s3"))) == [g1], "both reprint it again at their own crossing")
+        check(goals_of(ctx_of(f.post("s1"))) == [g1] and goals_of(ctx_of(f.post("s3"))) == [g1], "both reprint it again at their own crossing")
         check(cg(f, "s1") == [g1] and cg(f, "s2") == [g2], "each cache holds only its own binding")
 
     # ---------------------------------------------------------------- no loss
@@ -265,6 +285,7 @@ def main():
         f.drop("sb")
         f.run(f.ev("SessionStart", "sb", source="resume"))
         check(cg(f, "sb") == [gx], "recovery from the transcript binds the same file the CLI bound", f.cache("sb"))
+        f.call("sb", "echo settle")                      # the rebuilt cache holds no hash of the focus: its first call reprints it once
         notes = f.repo / "NOTES.md"
         notes.write_text("not a goal\n")
         r = f.call("sb", "focus.py bind {}; echo done".format(notes))
@@ -340,7 +361,7 @@ def main():
         f.asst("sc", tokens=259000)
         check(ctx_of(f.post("sc")) == "", "+79k after the crossing: nothing")
         f.asst("sc", tokens=260000)
-        check(paths_in(ctx_of(f.post("sc"))) == [g1], "the next +80k reprints again")
+        check(goals_of(ctx_of(f.post("sc"))) == [g1], "the next +80k reprints again")
         # an unbound session never reprints; an unbound-by-command session stops
         f.asst("su", tokens=500000)
         check(ctx_of(f.post("su")) == "" and cg(f, "su") == [], "an unbound session never reprints at any size")
@@ -397,7 +418,7 @@ def main():
                     t = o.get("reason", "") if o.get("decision") == "block" else ""
                 except ValueError:
                     t = ""
-            return 1 if g1 in t and "compaction" in t else 0
+            return 1 if fof(g1) in t and "compaction" in t else 0
 
         def own(sid):                       # S's own compaction: SS, then the boundary it writes before its next event
             r = f.run(f.ev("SessionStart", sid, source="compact"))
@@ -419,7 +440,7 @@ def main():
         f.asst("sk", tokens=99000)
         check(ctx_of(f.post("sk")) == "", "O1 and the cadence counts from there")
         f.asst("sk", tokens=101000)
-        check(paths_in(ctx_of(f.post("sk"))) == [g1], "O1 +81k after the seed reprints")
+        check(goals_of(ctx_of(f.post("sk"))) == [g1], "O1 +81k after the seed reprints")
         r = f.run(f.ev("SessionStart", "unb", source="compact"))
         check(ctx_of(r) == "", "a compaction in an unbound session prints nothing")
 
@@ -433,7 +454,7 @@ def main():
         ln = [l for l in f.log() if 'route="no-compact-boundary-in-own-transcript"' in l and "session=dg " in l]
         check(len(ln) == 1 and 'agent_type="worker"' in ln[0], "O2 logged at INFO with the route and the payload's agent_type", ln)
         f.asst("dg", tokens=230500)
-        check(paths_in(ctx_of(f.post("dg"))) == [g1], "O2 the cadence fires at +80k from the supervisor's c_last, not from a reseed", f.cache("dg"))
+        check(goals_of(ctx_of(f.post("dg"))) == [g1], "O2 the cadence fires at +80k from the supervisor's c_last, not from a reseed", f.cache("dg"))
 
         # O3, O4: interleaved, one boundary, one reprint
         for sid, first, second in (("do", deleg, own), ("od", own, deleg)):
@@ -452,9 +473,9 @@ def main():
         check(n == 0 and shown(r1) + shown(r2) == 1, "O5 exactly once over the compaction and two stops, and from the Stop", (n, r2["out"][:100]))
         # O5b: the reply to that send-back is read back like any reprint; the send-back-once rule holds, so a miss is ERROR, never silent
         for sid, reply, rule, level in (("sr", "a reply without the goal", "owed-after-block-allowed", "ERROR"),
-                                        ("sq", "{} and {}".format(QUOTE1, QUOTE2), "allow-reprint-carried", "INFO")):
+                                        ("sq", "{} and {}".format(B1, B2), "allow-reprint-carried", "INFO")):
             f.inject(sid, ctx_of(f.bind(sid, g1, tokens=150000)))
-            f.asst(sid, tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+            f.asst(sid, tokens=151000, text="{} and {}".format(B1, B2))
             f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="ok"))      # the bind's own reprint, judged
             own(sid)
             r = f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="a"))
@@ -468,7 +489,7 @@ def main():
 
         # O6: a delegate's compaction then the supervisor's stop: nothing owed, nothing lost
         f.inject("ds", ctx_of(f.bind("ds", g1, tokens=150000)))
-        f.asst("ds", tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.asst("ds", tokens=151000, text="{} and {}".format(B1, B2))
         f.run(f.ev("Stop", "ds", stop_hook_active=False, last_assistant_message="ok"))   # the bind's own reprint, judged
         k = len(f.log())
         n = deleg("ds")
@@ -534,7 +555,7 @@ def main():
         # O13: sigma costs nothing per call: a bound call that changes nothing writes no cache, and the rule still holds
         # after a run of them (sigma is set where boundaries are accounted for: at a settle and at a bind or unbind)
         f.inject("ns", ctx_of(f.bind("ns", g1, tokens=150000)))
-        f.asst("ns", tokens=150200, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.asst("ns", tokens=150200, text="{} and {}".format(B1, B2))
         f.run(f.ev("Stop", "ns", stop_hook_active=False, last_assistant_message="ok"))   # the bind's own reprint, judged
         cp = f.state / "aur" / "focus" / "ns"
         st0 = os.stat(cp)
@@ -559,13 +580,13 @@ def main():
         n = own("bd")
         r = f.bind("bd", g1, tokens=40000)
         n += shown(f.post("bd")) + shown(f.post("bd"))
-        check(paths_in(ctx_of(r)) == [g1] and n == 0, "O10 a bind as the next event reprints once and the compaction adds none", n)
+        check(goals_of(ctx_of(r)) == [g1] and n == 0, "O10 a bind as the next event reprints once and the compaction adds none", n)
         f.bind("ub", g1, tokens=150000)
         n = own("ub")
         f.call("ub", "focus.py unbind", tokens=40000)
         r = f.bind("ub", g1, tokens=50000)
         n += shown(f.post("ub")) + shown(f.post("ub"))
-        check(paths_in(ctx_of(r)) == [g1] and n == 0, "O10 an unbind then a later bind: the old compaction owes nothing", n)
+        check(goals_of(ctx_of(r)) == [g1] and n == 0, "O10 an unbind then a later bind: the old compaction owes nothing", n)
 
     # ---------------------------------------------------------------- an owed reprint the transcript never held is never let through silently
     with fx() as d:
@@ -594,25 +615,25 @@ def main():
     with fx() as d:
         f = Fx(d)
         g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o1", g, "Here is the goal. {}\n\n{} -- decisions follow.".format(QUOTE1, QUOTE2))
+        r = owed_fixture(f, "o1", g, "Here is the goal. {}\n\n{} -- decisions follow.".format(B1, B2))
         check(r["out"] == "", "a turn with an injection and every quote in the reply: allowed", r["out"][:200])
     with fx() as d:
         f = Fx(d)
         g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o2", g, "Here: {}   (wrapped\n  badly) ...".format(QUOTE1.replace(" ", "  ")))
+        r = owed_fixture(f, "o2", g, "Here: {}   (wrapped\n  badly) ...".format(B1.replace(" ", "  ")))
         out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and g in out.get("reason", ""),
+        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and fof(g) in out.get("reason", ""),
               "a reply missing one quote is blocked once, the reason naming the quote and the goal", r["out"][:300])
         check(QUOTE1[:20] not in out.get("reason", ""), "the reason does not name a quote that is present (whitespace differences are normalised)")
         r2 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="still no"))
         check(r2["out"] == "" and any("level=ERROR" in l and "stop" in l for l in f.log()), "the same with stop_hook_active: allowed, and an ERROR line is logged", f.log()[-2:])
-        f.asst("o2", text="Fixed: {} and {}".format(QUOTE1, QUOTE2))
+        f.asst("o2", text="Fixed: {} and {}".format(B1, B2))
         r3 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="Fixed"))
         check(r3["out"] == "", "after the continuation carries the quotes, the Stop is allowed")
     with fx() as d:
         f = Fx(d)
         g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o3", g, "short", last="{} and {}".format(QUOTE1, QUOTE2))
+        r = owed_fixture(f, "o3", g, "short", last="{} and {}".format(B1, B2))
         check(r["out"] == "", "the quotes in last_assistant_message count even when the transcript lags")
     with fx() as d:
         f = Fx(d)
@@ -632,9 +653,9 @@ def main():
         g = f.goal("one", quotes=two)
         f.human("cl", "please do the thing")
         f.inject("cl", ctx_of(f.bind("cl", g, tokens=20000)))
-        f.asst("cl", tokens=21000, text="a reply with only " + QUOTE1)
+        f.asst("cl", tokens=21000, text="a reply with only " + B1)
         f.drop("cl")
-        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="a reply with only " + QUOTE1))
+        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="a reply with only " + B1))
         out = json.loads(r["out"]) if r["out"] else {}
         check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", ""),
               "cache deleted mid-turn after a reprint: the Stop still blocks once, naming the missing quote", (r["out"][:200], f.cache("cl")))
@@ -648,7 +669,7 @@ def main():
         check(r["out"] == "", "a reprint before the owner's last message is not owed after a rebuild", r["out"][:200])
         f.human("cm", "ask")
         f.inject("cm", ctx_of(f.bind("cm", g, tokens=20000)))
-        f.asst("cm", tokens=21000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.asst("cm", tokens=21000, text="{} and {}".format(B1, B2))
         f.drop("cm")
         r = f.run(f.ev("Stop", "cm", stop_hook_active=False, last_assistant_message="done"))
         check(r["out"] == "" and cg(f, "cm", "owed_from") is None, "a reprint already answered is not owed after a rebuild", f.cache("cm"))
@@ -660,7 +681,7 @@ def main():
         g = f.goal("one", quotes=two)
         f.human("mc", "first")
         f.bind("mc", g, tokens=150000)
-        f.asst("mc", tokens=151000, text="{} and {}".format(QUOTE1, QUOTE2))
+        f.asst("mc", tokens=151000, text="{} and {}".format(B1, B2))
         f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="ok"))
         r = f.run(f.ev("SessionStart", "mc", source="compact"))
         f.append("mc", {"type": "system", "subtype": "compact_boundary"},
@@ -672,7 +693,7 @@ def main():
         f.asst("mc", tokens=20000, text="an answer without the goal")
         r = f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="an answer without the goal"))
         out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and g in out.get("reason", ""), "a manual /compact is confirmed by its own boundary at the next Stop, which sends back once with the reprint", r["out"][:200])
+        check(out.get("decision") == "block" and fof(g) in out.get("reason", ""), "a manual /compact is confirmed by its own boundary at the next Stop, which sends back once with the reprint", r["out"][:200])
 
     # REVIEW.md finding 6: the read-back asks for the quotes as reprinted, not as the goal file reads at Stop time
     with fx() as d:
@@ -681,8 +702,8 @@ def main():
         f.human("ed", "go")
         f.inject("ed", ctx_of(f.bind("ed", g, tokens=20000)))
         f.goal("one", quotes=two)                        # the goal gains a quote after the reprint
-        f.asst("ed", tokens=21000, text="The goal: " + QUOTE1)
-        r = f.run(f.ev("Stop", "ed", stop_hook_active=False, last_assistant_message="The goal: " + QUOTE1))
+        f.asst("ed", tokens=21000, text="The goal: " + B1)
+        r = f.run(f.ev("Stop", "ed", stop_hook_active=False, last_assistant_message="The goal: " + B1))
         check(r["out"] == "", "a quote added to the goal file after the reprint is not demanded at Stop", r["out"][:200])
 
     # ---------------------------------------------------------------- checker
@@ -692,8 +713,8 @@ def main():
         tdir.mkdir(parents=True)
         sid = "0a1b2c3d-1111-2222-3333-444455556666"
         (tdir / (sid + ".jsonl")).write_text(
-            json.dumps({"type": "user", "message": {"role": "user", "content": "line one"}}) + "\n"
-            + json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "the owner wants   the thing\nwrapped over lines"}]}}) + "\n")
+            json.dumps({"type": "user", "timestamp": "2026-11-12T12:00:00.000Z", "message": {"role": "user", "content": "line one"}}) + "\n"
+            + json.dumps({"type": "user", "timestamp": "2026-11-12T12:00:00.000Z", "message": {"role": "user", "content": [{"type": "text", "text": "the owner wants   the thing\nwrapped over lines"}]}}) + "\n")
 
         def chk(quotes):
             g = f.goal("c", quotes=quotes)
@@ -763,9 +784,13 @@ def main():
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
         check(r["rc"] == 1 and "## Working notes" in r["err"] and "last section" in r["err"],
               "a goal file whose last section is `## Ours` is refused, naming `## Working notes`", r)
-        g = f.goal("c3", ours="y" * 12000)
+        g = f.goal("c3")
+        fp3 = Path(g).parent / "FOCUS.md"
+        fp3.write_text(fp3.read_text().replace("not yet approved.", "not yet approved. " + "y" * 12000))
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
-        check(r["rc"] == 1 and "10,000" in r["err"], "a reprint over the platform's additionalContext limit is refused", r)
+        check(r["rc"] == 1 and "10,000" in r["err"], "a focus whose reprint is over the platform's additionalContext limit is refused", r)
+        r = f.run(None, args=("bind", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and r["out"] == "", "and its bind is refused", r)
 
     # ---------------------------------------------------------------- paragraph form and the full-list section
     def pgoal(f, name, words_body, full=None):
@@ -776,6 +801,7 @@ def main():
             body += "## The owner's words, in full\n\n{}\n\n".format(full)
         body += "## Checks\n\nthe auditor card: briefs/AUDITOR.md\n\n## Working notes\n\nour notes\n"
         (d / "GOAL.md").write_text(body)
+        (d / "FOCUS.md").write_text("# Focus: {}\n\nStatus: drafted by the supervisor, not yet approved.\n\n## Foundation\n\n- {}\n- {}\n".format(name, B1, B2))
         return str(d / "GOAL.md")
     F1 = '"{}" (docs/src.md:2, 2026-11-12)'.format(QUOTE1)
     F2 = '"{}" (docs/src.md:2, 2026-11-13)'.format(QUOTE2)
@@ -827,13 +853,13 @@ def main():
         f.human("pr2", "go")
         r = f.call("pr2", "focus.py bind {}".format(g), tokens=20000)
         f.inject("pr2", ctx_of(r))
-        f.asst("pr2", tokens=21000, text="goal: " + QUOTE1)
-        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: " + QUOTE1))
+        f.asst("pr2", tokens=21000, text="goal: " + B1)
+        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: " + B1))
         out = json.loads(r["out"]) if r["out"] else {}
         check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and QUOTE1[:20] not in out.get("reason", ""),
               "the read-back over a paragraph names the missing fragment", r["out"][:200])
-        f.asst("pr2", tokens=22000, text="goal: {} and {}".format(QUOTE1, QUOTE2))
-        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: {} and {}".format(QUOTE1, QUOTE2)))
+        f.asst("pr2", tokens=22000, text="goal: {} and {}".format(B1, B2))
+        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: {} and {}".format(B1, B2)))
         check(r["out"] == "", "with every fragment in the reply the Stop is allowed (the full list is not owed)", r["out"][:200])
 
     # ---------------------------------------------------------------- queued owner messages (typed during a running turn)
@@ -845,10 +871,10 @@ def main():
         T = tdir / (sid + ".jsonl")
 
         def queued(prompt, mode, origin, human=None):
-            a = {"type": "queued_command", "prompt": prompt, "source_uuid": "u", "delivery_id": "d", "commandMode": mode, "origin": origin, "timestamp": "2026-11-12T01:02:03.000Z"}
+            a = {"type": "queued_command", "prompt": prompt, "source_uuid": "u", "delivery_id": "d", "commandMode": mode, "origin": origin, "timestamp": "2026-11-12T12:02:03.000Z"}
             if human is not None:
                 a["humanTurn"] = human
-            return {"type": "attachment", "attachment": a, "timestamp": "2026-11-12T01:02:03.000Z"}
+            return {"type": "attachment", "attachment": a, "timestamp": "2026-11-12T12:02:03.000Z"}
         L = [
             {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "typed first"}},
             queued([{"type": "text", "text": "mid turn ruling <pasted_content>MIDPASTE</pasted_content> end"}], "prompt", {"kind": "human"}, True),
@@ -908,20 +934,20 @@ def main():
         f = Fx(d)
         g = f.goal("rechecks", ours="### Cross-checks we owe\n\nkeep this line")
         body = ctx_of(f.bind("rb", g, tokens=10000))
-        check(QUOTE1 in body and "keep this line" in body and "auditor card" not in body,
-              "a goal titled with `checks` reprints its words and Working notes; only the `## Checks` section is dropped", body[-300:])
+        check(QUOTE1 in body and "keep this line" not in body and "Cross-checks" not in body and "auditor card" not in body,
+              "a goal titled with `checks` binds and reprints only its focus, never its Working notes", body[-300:])
         g = f.goal("fence", ours="plan:\n```\n# run the checks first\nmake x\n```\nlast line of ours")
         r = f.run(None, args=("check", g), stdin="", via_claude=False)
         check(r["rc"] == 0, "a `# comment` inside a code fence in Working notes is not a heading: check passes", r)
         body = ctx_of(f.bind("rf", g, tokens=10000))
-        check("# run the checks first" in body and "last line of ours" in body, "the reprint keeps a fenced block whole", body[-300:])
+        check("# run the checks first" not in body and "last line of ours" not in body and QUOTE1 in body, "a fenced block in the goal's notes is not in the focus reprint", body[-300:])
 
     # ---------------------------------------------------------------- CLI and faults
     with fx() as d:
         f = Fx(d)
         g1 = f.goal("one")
         r = f.run(None, args=("bind", g1), stdin="", via_claude=False)
-        check(r["rc"] == 0 and r["out"].strip() == "focus: bind 1\nbound: " + g1, "bind prints `focus: bind <N>` then the absolute path it bound", r)
+        check(r["rc"] == 0 and r["out"].strip() == "focus: bind 1\nbound: " + g1 + "\nfocus: " + fof(g1), "bind prints `focus: bind <N>`, the absolute path it bound, then its FOCUS.md", r)
         (f.repo / "NOTGOAL.md").write_text("x")
         r = f.run(None, args=("bind", str(f.repo / "NOTGOAL.md")), stdin="", via_claude=False)
         check(r["rc"] == 1 and "GOAL.md" in r["err"], "bind refuses a path that is not a GOAL.md", r)
@@ -944,13 +970,16 @@ def main():
     with fx() as d:
         f = Fx(d)
         big = "a line of our own reading, long enough to count. " * 110
-        ga, gb = f.goal("a", ours=big), f.goal("b", ours=big)
+        ga, gb = f.goal("a"), f.goal("b")
+        for gg in (ga, gb):
+            fq = Path(fof(gg))
+            fq.write_text(fq.read_text().replace("not yet approved.", "not yet approved. " + big))
         ra = f.run(None, args=("check", ga), stdin="", via_claude=False)
         r = f.run(None, args=("bind", ga, gb), stdin="", via_claude=False)
         check(ra["rc"] == 0 and r["rc"] == 1 and "10,000" in r["err"] and "bound: " not in r["out"],
               "two goals that each pass check but reprint over 10,000 together: bind refuses", (ra["rc"], r))
         f.bind("lim", ga, tokens=10000)
-        with open(ga, "a") as fh:
+        with open(fof(ga), "a") as fh:
             fh.write(big * 2)
         f.asst("lim", tokens=100000)
         f.post("lim")
@@ -969,10 +998,10 @@ def main():
         check(any("event=stop" in l and "allow" in l for l in f.log()), "a bound session's Stop that allows is logged with its rule", f.log()[-2:])
         f.asst("lg", tokens=10000)
         f.post("lg")
-        os.remove(g)
+        os.remove(fof(g))
         f.asst("lg", tokens=100000)
         f.post("lg")
-        check(any("event=reprint" in l and "goal-unreadable" in l for l in f.log()), "a reprint of a goal deleted after the bind is logged ERROR where it happens", f.log()[-2:])
+        check(any("event=reprint" in l and "focus-missing" in l and "level=ERROR" in l for l in f.log()), "a reprint of a focus deleted after the bind is logged ERROR where it happens", f.log()[-2:])
         g2 = f.goal("two")
         r = f.post("lg", bash="focus.py bind {} {}".format(g2, f.repo / "gone" / "GOAL.md"),
                    tool_response={"stdout": "focus: bind 2\nbound: {}\nbound: {}\n".format(g2, f.repo / "gone" / "GOAL.md")})
@@ -995,12 +1024,16 @@ def main():
         tdir = f.home / ".claude" / "projects" / "p"
         tdir.mkdir(parents=True, exist_ok=True)
         if not (tdir / "ab12cd34.jsonl").exists():
-            hum = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "message": {"role": "user", "content": "owner direction one"}}
+            hum = {"type": "user", "origin": {"kind": "human"}, "turnOrigin": "human", "timestamp": "2026-11-12T12:00:00.000Z",
+                   "message": {"role": "user", "content": FB1 + ". A second sentence."}}
             asst = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "an answer"}]}}
-            hum3 = dict(hum, message={"role": "user", "content": "owner direction two"})
+            hum3 = dict(hum, timestamp="2026-11-13T12:00:00.000Z", message={"role": "user", "content": FB2 + ". Another sentence."})
             (tdir / "ab12cd34.jsonl").write_text("\n".join(json.dumps(o) for o in (hum, asst, hum3)) + "\n")
-        bullets = bullets if bullets is not None else ["{} (transcript ab12cd34 lines 1, 3).".format(FB1), "{} (transcript ab12cd34 line 3).".format(FB2)]
-        body = (head or "# Focus: {}".format(name)) + "\n\n" + status + "\n\n## Now\n\n" + "\n".join("- " + b for b in bullets) + "\n" + extra
+        if bullets is None:
+            secs = '## Foundation\n\n- "{}" (transcript ab12cd34 line 3, 2026-11-13)\n\n## Support\n\n- "{}" (transcript ab12cd34 line 1, 2026-11-12)\n'.format(FB2, FB1)
+        else:
+            secs = "## Foundation\n\n" + "\n".join("- " + b for b in bullets) + "\n"
+        body = (head or "# Focus: {}".format(name)) + "\n\n" + status + "\n\n" + secs + extra
         (Path(g).parent / "FOCUS.md").write_text(body)
         return g, str(Path(g).parent / "FOCUS.md")
 
@@ -1050,10 +1083,10 @@ def main():
         f.human("fr", "go")
         r = f.bind("fr", g, tokens=10000)
         f.inject("fr", ctx_of(r))
-        f.asst("fr", tokens=11000, text="focus: " + FB1)
-        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message="focus: " + FB1))
-        check('"block"' in r["out"] and FB2[:30] in r["out"] and "focus" in r["out"].lower(), "a reply missing a focus bullet is sent back once, naming it", r["out"][:300])
-        full = "the focus:\n- {}   (transcript ab12cd34 lines 1,\n 3).\n- {} (transcript ab12cd34 line 3).".format(FB1, FB2)
+        f.asst("fr", tokens=11000, text='focus: "{}" (transcript ab12cd34 line 3, 2026-11-13)'.format(FB2))
+        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message='focus: "{}" (transcript ab12cd34 line 3, 2026-11-13)'.format(FB2)))
+        check('"block"' in r["out"] and FB1[:30] in r["out"] and "focus" in r["out"].lower(), "a reply missing a focus bullet is sent back once, naming it", r["out"][:300])
+        full = 'the focus:\n- "{}"   (transcript ab12cd34 line 3,\n 2026-11-13)\n- "{}" (transcript ab12cd34 line 1, 2026-11-12)'.format(FB2, FB1)
         r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message=full))
         check(r["out"] == "", "a reply with every bullet, whitespace differing, is let through", r["out"][:200])
         f.human("fr2", "go")
@@ -1074,35 +1107,212 @@ def main():
         check(r["rc"] == 0 and "ok" in r["out"], "check FOCUS.md accepts a well-formed focus", r)
         r = chk(g)
         check(r["rc"] == 0, "check GOAL.md with a good sibling FOCUS.md passes", r)
+        def nb(q, src):
+            return '"{}" ({}, 2026-11-12)'.format(q, src)
         cases = [
-            ("a bullet with no source", ["{} (transcript ab12cd34 line 1).".format(FB1), FB2 + "."], "source", {}),
-            ("a source that is an assistant line", ["{} (transcript ab12cd34 line 2).".format(FB1)], "owner message", {}),
-            ("a line past the end of the transcript", ["{} (transcript ab12cd34 line 9).".format(FB1)], "owner message", {}),
-            ("an unknown transcript", ["{} (transcript ffffffff line 1).".format(FB1)], "transcript", {}),
+            ("a bullet with no source", ['"{}" (2026-11-12)'.format(FB1)], "malformed", {}),
+            ("a source that is an assistant line", [nb(FB1, "transcript ab12cd34 line 2")], "owner message", {}),
+            ("a line past the end of the transcript", [nb(FB1, "transcript ab12cd34 line 9")], "owner message", {}),
+            ("an unknown transcript", [nb(FB1, "transcript ffffffff line 1")], "transcript", {}),
             ("no Status paragraph", None, "Status", {"status": "Notes: none."}),
             ("a wrong first heading", None, "# Focus:", {"head": "# Goal: fd"}),
-            ("a focus over 9,800 characters", ["{} {} (transcript ab12cd34 line 1).".format(FB1, "w" * 10000)], "9,800", {}),
+            ("a focus over 9,800 characters", [nb(FB1 + " " + "w" * 10000, "transcript ab12cd34 line 1")], "9,800", {}),
         ]
         for label, bl, want, kw in cases:
             g2, fp2 = fgoal(f, "fx", bullets=bl, **kw)
             r = chk(fp2)
             check(r["rc"] == 1 and want in r["err"], "check refuses {}".format(label), r)
-        g2, fp2 = fgoal(f, "fx", bullets=["{} (transcript ab12cd34 line 1).".format(FB1), FB2 + "."])
+        g2, fp2 = fgoal(f, "fx", bullets=['"{}" (2026-11-12)'.format(FB1)])
         r = chk(g2)
-        check(r["rc"] == 1 and "source" in r["err"], "check GOAL.md refuses when its sibling FOCUS.md is bad", r)
-        g3, fp3 = fgoal(f, "fy", bullets=["{} (transcript ab12cd34 line 1; transcript ab12cd34 lines 3, 1).".format(FB1)])
-        check(chk(fp3)["rc"] == 0, "several transcripts in one source group, separated by `; `, are accepted")
+        check(r["rc"] == 1 and "malformed" in r["err"], "check GOAL.md refuses when its sibling FOCUS.md is bad", r)
         r = f.run(None, args=("bind", g2), stdin="", via_claude=False)
-        check(r["rc"] == 1 and r["out"] == "" and "source" in r["err"], "bind refuses a FOCUS.md that fails check, printing no binding", r)
-    # a goal without a FOCUS.md is unchanged
+        check(r["rc"] == 1 and r["out"] == "" and "malformed" in r["err"], "bind refuses a FOCUS.md that fails check, printing no binding", r)
+
+    # ---------------------------------------------------------------- A: the focus hook carries only the focus (owner, option A)
+    NSID = "cd01ef23"
+    NA, NB, NC = "Keep each change small and trace one case to its line", "Trace one failing case beside one working case", "go on"
+    NSTATUS = "Status: drafted by the supervisor, not yet approved."
+
+    def ntrans(f):
+        """the session cd01ef23's own transcript, cited by the focus too (owner lines 1, 3, 5; local zone UTC-6)"""
+        f.human(NSID, NA + ". A second sentence follows.", "2026-03-05T03:00:00.000Z")
+        f.asst(NSID, tokens=5000, text="an answer")
+        f.human(NSID, NB + ". A third sentence here.", "2026-03-07T15:00:00.000Z")
+        f.asst(NSID, tokens=6000, text="another answer")
+        f.human(NSID, NC, "2026-03-09T15:00:00.000Z")
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True, exist_ok=True)
+        if not (tdir / (NSID + ".jsonl")).exists():
+            os.symlink(f.tpath(NSID), tdir / (NSID + ".jsonl"))
+
+    def nbul(q, n, d, s=NSID):
+        return '- "{}" (transcript {} line {}, {})'.format(q, s, n, d)
+
+    def nfocus(f, name, body=None, status=NSTATUS, secs=None):
+        """a thread dir with a goal and a FOCUS.md of verified quotes; returns (goal, focus)"""
+        g = f.goal(name)
+        fp = Path(g).parent / "FOCUS.md"
+        if secs is None:
+            secs = [("Foundation", [nbul(NB, 3, "2026-03-07")]), ("Support", [nbul(NA, 1, "2026-03-04")])]
+        text = "# Focus: {}\n\n{}\n\n".format(name, status) + "".join("## {}\n\n{}\n\n".format(h, "\n".join(b)) for h, b in secs)
+        fp.write_text(body if body is not None else text)
+        return g, str(fp)
+
+    def nchk(f, path):
+        return f.run(None, args=("check", path), stdin="", via_claude=False)
+
+    # 1. the reprint source is only a FOCUS.md; bind refuses otherwise
     with fx() as d:
         f = Fx(d)
-        g1 = f.goal("plain")
-        r = f.bind("pl", g1, tokens=10000)
-        out = f.cli("focus.py bind {}".format(g1))
-        check(QUOTE1 in ctx_of(r) and paths_in(ctx_of(r)) == [g1] and "focus: " not in out.replace("focus: bind", ""), "a goal with no FOCUS.md reprints as before and bind prints no focus line", out)
-        check(any("source=" in l and "GOAL.md (no FOCUS.md beside it)" in l for l in f.log()), "its log line names source=GOAL.md (no FOCUS.md beside it)", f.log()[-2:])
-
+        ntrans(f)
+        g = f.goal("nofocus", focus=False)
+        r = f.run(None, args=("bind", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and r["out"] == "" and "FOCUS.md" in r["err"] and "focus.py quote" in r["err"],
+              "A: bind on a goal with no FOCUS.md refuses, binds nothing, and says how to write one", r)
+        check(any("level=ERROR" in l and "cli-bind" in l and "no-focus" in l for l in f.log()), "A: that refusal is an ERROR log line naming the rule", f.log()[-2:])
+        old = Path(g).parent / "FOCUS.md"
+        old.write_text("# FOCUS: old thread\n\nReading this file arms the reminder.\n\n**Goal** (owner verbatim)\n- \"some words\"\n")
+        r = f.run(None, args=("bind", g), stdin="", via_claude=False)
+        check(r["rc"] == 1 and r["out"] == "" and "old format" in r["err"], "A: an old-format FOCUS.md is named as that format in the refusal", r)
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        g, fp = nfocus(f, "ok")
+        r = f.run(None, args=("bind", g), stdin="", via_claude=False)
+        check(r["rc"] == 0 and "focus: {}".format(fp) in r["out"], "A: bind of a goal with a valid FOCUS.md succeeds", r)
+        rr = f.bind(NSID, g, tokens=10000)
+        ctx = ctx_of(rr)
+        check(paths_in(ctx) == [fp] and NB in ctx and "our notes" not in ctx and QUOTE1 not in ctx, "A: the reprint carries the focus and never the goal", ctx[:300])
+        check(any("event=bind" in l and 'source="FOCUS.md"' in l for l in f.log()) and not any("GOAL.md (no FOCUS.md" in l for l in f.log()), "A: the log's source is always FOCUS.md", f.log()[-3:])
+        # the FOCUS.md goes away after the bind: nothing from the goal is reprinted in its place
+        os.remove(fp)
+        f.asst(NSID, tokens=100000)
+        f.post(NSID)
+        f.asst(NSID, tokens=200000)
+        rr = f.post(NSID)
+        check("our notes" not in ctx_of(rr) and QUOTE1 not in ctx_of(rr) and any("level=ERROR" in l and "focus-missing" in l for l in f.log()),
+              "A: a FOCUS.md that vanished after the bind reprints nothing of the goal and logs an ERROR", (rr["out"][:200], f.log()[-2:]))
+    # 2. the focus is the owner's words
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        g, fp = nfocus(f, "w")
+        r = nchk(f, fp)
+        check(r["rc"] == 0 and "ok: 2 quotes" in r["out"] and "0 corrections" in r["out"], "A: check accepts a focus of verified quotes", r)
+        g2, fp2 = nfocus(f, "w2", secs=[("Foundation", [nbul("Trace one failing case beside one unrelated invented case", 3, "2026-03-07")])])
+        r = nchk(f, fp2)
+        check(r["rc"] == 1 and "not verbatim" in r["err"] and "line 3" in r["err"], "A: a bullet whose words are not in its source is refused, naming it", r)
+        g3, fp3 = nfocus(f, "w3", secs=[("Foundation", [nbul("Trace one failing case beside the one working case", 3, "2026-03-07")])])
+        r = nchk(f, fp3)
+        check(r["rc"] == 0 and "1 corrections" in r["out"] and "the" in r["out"], "A: a correction the goal rule accepts is accepted here and listed in the ok line", r)
+        g4, fp4 = nfocus(f, "w4", secs=[("Foundation", [nbul("Trace one failing case ... A third sentence here", 3, "2026-03-07")])])
+        check(nchk(f, fp4)["rc"] == 0, "A: `...` skips text between two fragments of a quote")
+        g5, fp5 = nfocus(f, "w5", body=Path(fp).read_text().replace("## Support", "My own summary of the plan goes here.\n\n## Support"))
+        r = nchk(f, fp5)
+        check(r["rc"] == 1 and "outside a bullet" in r["err"], "A: prose besides the heading, the status and bullets is refused", r)
+    # 2b. dates
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        g, fp = nfocus(f, "dt", secs=[("Foundation", [nbul(NB, 3, "2026-03-07")]), ("Support", [nbul(NA, 1, "2026-03-05")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "2026-03-05" in r["err"] and "2026-03-04" in r["err"], "A: a date that is the UTC day, not the local day, is refused naming both dates", r)
+        g, fp = nfocus(f, "dt2", secs=[("Foundation", [nbul(NB, 3, "2026-03-07")]), ("Support", ['- "{}" (transcript {} line 1)'.format(NA, NSID)])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "date" in r["err"], "A: a FOCUS.md bullet with no date is refused", r)
+        g, fp = nfocus(f, "dt3", secs=[("Foundation", ['- "{}" (docs/src.md:2, 2020-01-01)'.format(QUOTE1)])])
+        check(nchk(f, fp)["rc"] == 0, "A: a path source is not date-checked (its date is the owner's statement)")
+        gg = f.goal("gd", quotes=((NB, "transcript {} line 3".format(NSID)),), focus=False)
+        txt = Path(gg).read_text()
+        Path(gg).write_text(txt.replace("2026-11-12", "2026-03-08"))
+        r = nchk(f, gg)
+        check(r["rc"] == 1 and "2026-03-08" in r["err"] and "2026-03-07" in r["err"], "A: GOAL.md's check verifies a transcript quote's date against the local day", r)
+        Path(gg).write_text(txt.replace("2026-11-12", "2026-03-07"))
+        check(nchk(f, gg)["rc"] == 0, "A: and accepts the right local date")
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        g, fp = nfocus(f, "pre")
+        Path(fp).write_text(Path(fp).read_text().replace("## Foundation", "- {}\n\n## Foundation".format(nbul(NB, 3, "2026-03-07")[2:]), 1))
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Status" in r["err"], "A: a bullet before the first section is refused (text besides the Status paragraph)", r)
+    # 3. newest is the foundation
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        sw = [("Support", [nbul(NA, 1, "2026-03-04")]), ("Foundation", [nbul(NB, 3, "2026-03-07")])]
+        g, fp = nfocus(f, "o1", secs=sw)
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Foundation" in r["err"] and "order" in r["err"], "A: Support before Foundation is refused", r)
+        g, fp = nfocus(f, "o2", secs=[("Foundation", [nbul(NA, 1, "2026-03-04"), nbul(NB, 3, "2026-03-07")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "newest first" in r["err"], "A: a section that is not newest first is refused", r)
+        g, fp = nfocus(f, "o3", secs=[("Foundation", [nbul(NA, 1, "2026-03-04")]), ("Support", [nbul(NB, 3, "2026-03-07")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Foundation" in r["err"] and "older" in r["err"], "A: a Foundation older than the Support is refused", r)
+        g, fp = nfocus(f, "o4", secs=[("Foundation", [nbul(NB, 3, "2026-03-07"), nbul(NB, 3, "2026-03-07")])])
+        check(nchk(f, fp)["rc"] == 0, "A: equal timestamps pass")
+        g, fp = nfocus(f, "o5", secs=[("Now", [nbul(NB, 3, "2026-03-07")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Foundation" in r["err"], "A: a section other than Foundation and Support is refused", r)
+    # 4. keeping the focus current: a status line, never a block
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        g, fp = nfocus(f, "st")
+        rr = f.bind(NSID, g, tokens=10000)
+        ctx = ctx_of(rr)
+        check("FOCUS-STATUS" in ctx and "1 owner message" in ctx and "line 5" in ctx and "line 3" in ctx,
+              "A: the reprint carries a status line counting owner messages after the focus's newest cited line (a 5-character one counts)", ctx[-400:])
+        f.inject(NSID, ctx)
+        r = f.run(f.ev("Stop", NSID, stop_hook_active=False, last_assistant_message="the focus:\n{}\n{}".format(nbul(NB, 3, "2026-03-07"), nbul(NA, 1, "2026-03-04"))))
+        check(r["out"] == "", "A: the status line never blocks a Stop", r["out"][:200])
+    with fx() as d:
+        f = Fx(d)
+        f.human(NSID, NA + ". A second sentence follows.", "2026-03-05T03:00:00.000Z")
+        f.asst(NSID, tokens=5000, text="an answer")
+        f.human(NSID, NB + ". A third sentence here.", "2026-03-07T15:00:00.000Z")
+        tdir = f.home / ".claude" / "projects" / "p"
+        tdir.mkdir(parents=True)
+        os.symlink(f.tpath(NSID), tdir / (NSID + ".jsonl"))
+        g, fp = nfocus(f, "st2")
+        ctx = ctx_of(f.bind(NSID, g, tokens=10000))
+        check("FOCUS-STATUS" in ctx and "no owner message since" in ctx, "A: with no newer owner message the status line says so", ctx[-300:])
+    # 2c. focus.py quote
+    with fx() as d:
+        f = Fx(d)
+        ntrans(f)
+        f.human(NSID, "The recieve step is the the first. It runs once. Then stop for now", "2026-03-10T15:00:00.000Z")
+        f.human(NSID, "1 why\n2 why\nYou have it. Do it now.", "2026-03-11T15:00:00.000Z")
+        def q(*a):
+            return f.run(None, args=("quote", *a), stdin="", via_claude=False)
+        r = q(NSID, "6", "--sentences", "1")
+        check(r["rc"] == 0 and r["out"].strip() == '- "The receive step is the first." (transcript cd01ef23 line 6, 2026-03-10)', "A: quote prints a corrected bullet with the local date", r)
+        r = q(NSID, "6", "--sentences", "1,3", "--ruling", "stop=>halt")
+        check(r["rc"] == 0 and 'first. ... Then halt for now"' in r["out"] and "ruling" in r["err"] and "stop=>halt" in r["err"], "A: sentences join with `...`, a ruling is applied and echoed", r)
+        r = q(NSID, "6", "--sentences", "1", "--from", "step is")
+        check(r["rc"] == 0 and '"step is the first."' in r["out"], "A: --from starts the quote at the named words", r)
+        r = q(NSID, "7", "--sentences", "2")
+        check(r["rc"] == 0 and '"Do it now."' in r["out"], "A: a list-marker line is not a sentence", r)
+        r = q(NSID, "6", "--sentences", "1", "--ruling", "absent=>x")
+        check(r["rc"] == 1 and "absent" in r["err"], "A: a ruling whose words are not in the quote is refused", r)
+        r = q(NSID, "2")
+        check(r["rc"] == 1 and "owner" in r["err"], "A: a line that is not an owner message is refused", r)
+        r = q(NSID, "6", "--bogus")
+        check(r["rc"] == 64 and r["out"] == "" and "usage" in r["err"], "A: an unknown argument is refused with help and exit 64", r)
+        bad = []
+        for root, _, names in os.walk(d):
+            for n in names:
+                fp_ = os.path.join(root, n)
+                if os.path.islink(fp_) or n == "driver.py":
+                    continue
+                try:
+                    s = open(fp_, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    continue
+                if "recieve" in s and not n.endswith(".jsonl"):
+                    bad.append(fp_)
+        check(not bad, "A: the owner's raw words are in no file or log the quote command wrote", bad)
     # ---------------------------------------------------------------- speed
     with fx() as d:
         f = Fx(d)

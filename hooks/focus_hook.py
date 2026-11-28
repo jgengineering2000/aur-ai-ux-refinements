@@ -56,12 +56,14 @@ BOUND = "bound: "
 UNBOUND_LINE = "focus: unbound"
 PATH_KEY = "FOCUS-GOAL-PATH: "
 HELP = """usage: focus.py                      (hook mode: one hook JSON object on stdin)
-       focus.py bind GOAL.md...       bind this session to those goal files and reprint them (a FOCUS.md beside a goal is reprinted in its place)
+       focus.py bind GOAL.md...       bind this session to those goals and reprint the FOCUS.md beside each (refused, binding nothing, when one has none or fails check)
        focus.py unbind                unbind this session
        focus.py show [SESSION]        list the caches (session, process, liveness, goals)
        focus.py owner SESSION         print the text the owner typed in that session, with transcript line numbers
-       focus.py check GOAL.md         verify the grammar and that every quote is verbatim in its source; also a FOCUS.md beside it
-       focus.py check FOCUS.md        verify the grammar and that every cited line is an owner message
+       focus.py check GOAL.md         verify the grammar, that every quote is verbatim in its source and every date is the source's local day; also a FOCUS.md beside it
+       focus.py check FOCUS.md        the same for a focus (quoted bullets), Foundation then Support, each newest first
+       focus.py quote SESSION LINE [--sentences A-B[,C]] [--from WORDS] [--ruling "from=>to"]...
+                                      print the owner's words of that line as a corrected FOCUS.md bullet (textfix, in memory; nothing is written)
        focus.py prune                 delete the caches of sessions whose process is gone
        focus.py -h | --help           this text
 exit 0 ok, 1 refused, 64 bad invocation
@@ -69,7 +71,7 @@ exit 0 ok, 1 refused, 64 bad invocation
 
 
 def heavy():
-    global json, re, glob, PASTED, BULLET, FRAG, SRC_PATH, SRC_TR, SRC_GROUP, SRC_ONE
+    global json, re, glob, PASTED, BULLET, FRAG, SRC_PATH, SRC_TR
     import glob as _glob
     import json as _json
     import re as _re
@@ -78,8 +80,6 @@ def heavy():
     BULLET = re.compile(r'^- "(.*)" \((.+), (\d{4}-\d\d-\d\d)\)\s*$', re.S)
     FRAG = re.compile(r'"(.*?)" \(([^()]+?), (\d{4}-\d\d-\d\d)\)', re.S)
     SRC_PATH = re.compile(r"^(?P<p>[^\s:][^:]*):(?P<a>\d+)(?:-(?P<b>\d+))?$")
-    SRC_GROUP = re.compile(r"\(((?:transcript [^;()]+)(?:; transcript [^;()]+)*)\)\.?$")
-    SRC_ONE = re.compile(r"^transcript (?P<s>[0-9a-f-]{6,}) lines? (?P<n>\d+(?:, \d+)*)$")
     SRC_TR = re.compile(r"^transcript (?P<s>[0-9a-f-]{6,}) lines? (?P<a>\d+)(?:-(?P<b>\d+))?$")
 
 
@@ -440,7 +440,6 @@ def recover(path):
 # ---------------------------------------------------------------- GOAL.md
 WORDS_H, CHECKS_H, NOTES_H = "## The owner's words", "## Checks", "## Working notes"
 FULL_H = "## The owner's words, in full"      # optional, bullet form, checked, left out of the reprint
-LEFT_OUT = (CHECKS_H, FULL_H)
 
 
 def headings(text):
@@ -511,21 +510,6 @@ def words(text, head=WORDS_H):
             else:
                 bad.append(" ".join(it)[:120])
     return ws, bad
-
-
-def reprint_body(text):
-    """the goal file without its `## Checks` and `## The owner's words, in full` sections (each up to the next heading of level 1 or 2)"""
-    keep, skipping = [], False
-    for ln, head in headings(text):
-        if head:
-            lv = len(ln) - len(ln.lstrip("#"))
-            if skipping and lv <= 2:
-                skipping = False
-            if ln.rstrip() in LEFT_OUT:
-                skipping = True
-        if not skipping:
-            keep.append(ln)
-    return "\n".join(keep).strip("\n")
 
 
 def norm(s):
@@ -664,7 +648,6 @@ def match_fragment(f, text):
 
 
 FOCUS_NAME = "FOCUS.md"
-NO_FOCUS = "GOAL.md (no FOCUS.md beside it)"
 
 
 def focus_beside(goal):
@@ -678,8 +661,8 @@ def is_focus(path):
 
 
 def source_of(goals):
-    """the log's name of what a reprint of these goals carries: FOCUS.md, or GOAL.md (no FOCUS.md beside it), per goal"""
-    return "; ".join(FOCUS_NAME if focus_beside(g) else NO_FOCUS for g in goals)
+    """the log's name of what a reprint of these goals carries: only ever a FOCUS.md, one per goal"""
+    return "; ".join(FOCUS_NAME for _ in goals)
 
 
 def sha(raw):
@@ -689,7 +672,7 @@ def sha(raw):
 
 def what_of(paths):
     """the word the instruction text uses for what a reprint of these paths carries"""
-    return "focus" if paths and all(is_focus(p) or focus_beside(p) for p in paths) else "goal"
+    return "focus"
 
 
 def focus_changed(goals, seen):
@@ -709,43 +692,65 @@ def focus_changed(goals, seen):
     return out
 
 
-def reprint_text(goals, reason, sid=None, seen=None):
-    """seen, when given, is filled with {FOCUS.md path: sha1 of the bytes reprinted}"""
+def focus_status(sid, tp, focus_texts):
+    """the status line (never a block) on how current the focus is: the owner messages of this session's transcript after the newest
+    line the focus cites from it. No length cutoff: every message `focus.py owner` extracts counts. None without a transcript."""
+    if not sid or not tp or not os.path.isfile(tp):
+        return None
+    cited = []
+    for txt in focus_texts:
+        for _, _, src, _, _ in focus_bullets(txt)[0]:
+            m = SRC_TR.match(src)
+            if m and sid.startswith(m.group("s")):
+                cited.append(int(m.group("b") or m.group("a")))
+    last = max(cited) if cited else 0
+    n, newest = 0, None
+    with open(tp, "rb") as fh:
+        for i, line in enumerate(fh, 1):
+            if i <= last or (b'"user"' not in line and b"queued_command" not in line):
+                continue
+            o = parse(line)
+            if o and owner_text(o):
+                n, newest = n + 1, i
+    if not cited:
+        return "FOCUS-STATUS: the focus cites no line of this session; {}".format(
+            "{} owner message(s) in it, the newest at line {}.".format(n, newest) if n else "no owner message in it.")
+    if not n:
+        return "FOCUS-STATUS: no owner message since line {}, the newest line this focus cites from this session.".format(last)
+    return ("FOCUS-STATUS: {} owner message(s) since line {}, the newest line this focus cites from this session; the newest is line {}. "
+            "The focus may not hold the owner's latest direction.".format(n, last, newest))
+
+
+def reprint_text(goals, reason, sid=None, seen=None, tp=None):
+    """The reprint carries only a FOCUS.md. seen, when given, is filled with {FOCUS.md path: sha1 of the bytes reprinted}. A goal
+    whose FOCUS.md is missing or unreadable reprints nothing (ERROR logged); the goal is never its stand-in. "" when nothing is left."""
     entries = []
     for g in goals:
         fp = g if is_focus(g) else focus_beside(g)
-        if fp is not None:
-            try:
-                with open(fp, "rb") as fh:
-                    raw = fh.read()
-                entries.append((fp, raw.decode("utf-8", "replace").strip("\n"), True))
-                if seen is not None:
-                    seen[fp] = sha(raw)
-                continue
-            except OSError as e:
-                log("ERROR", sid, "reprint", "focus-unreadable", focus=fp, err=e, reason=reason, route="the goal file is reprinted instead")
-        try:
-            with open(g, encoding="utf-8") as fh:
-                entries.append((g, reprint_body(fh.read()), False))
-        except OSError as e:
-            log("ERROR", sid, "reprint", "goal-unreadable", goal=g, err=e, reason=reason)
-            entries.append((g, "(unreadable: {})".format(e), None))
-    kinds = {k for _, _, k in entries if k is not None}
-    what = "focus" if kinds == {True} else "goal" if kinds == {False} else "focus or goal"
-    parts = ["{} ({}). The owner's rule: the {} is reprinted in your reply. In your next reply, before any decision, put each "
-             "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim ({}), then end it with its "
-             "link line. A Stop hook reads your reply back and sends it back once if {} is missing.".format(
-                 MARK, reason, what, "every bullet word for word" if kinds == {True} else "every quote word for word",
-                 "a bullet" if kinds == {True} else "a quote")]
-    for path, body, k in entries:
-        if k is None:
-            parts.append("{}{}\n{}".format(PATH_KEY, path, body))
+        if fp is None:
+            log("ERROR", sid, "reprint", "focus-missing", goal=g, reason=reason, route="nothing is reprinted for this goal; the goal is never a stand-in")
             continue
+        try:
+            with open(fp, "rb") as fh:
+                raw = fh.read()
+            entries.append((fp, raw.decode("utf-8", "replace").strip("\n")))
+            if seen is not None:
+                seen[fp] = sha(raw)
+        except OSError as e:
+            log("ERROR", sid, "reprint", "focus-unreadable", focus=fp, err=e, reason=reason, route="nothing is reprinted for this goal")
+    if not entries:
+        return ""
+    parts = ["{} ({}). The owner's rule: the focus is reprinted in your reply. In your next reply, before any decision, put each "
+             "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim (every bullet word for word), then end it with its "
+             "link line. A Stop hook reads your reply back and sends it back once if a bullet is missing.".format(MARK, reason)]
+    status = focus_status(sid, tp, [b for _, b in entries]) if sid and tp else None
+    if status:
+        parts.append(status)
+    for path, body in entries:
         parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END\nLink line: [{}]({})".format(PATH_KEY, path, len(body.encode()), body, path, path))
     return "\n\n".join(parts)
 
 
-# ---------------------------------------------------------------- sources and the checker
 def repo_root(start):
     d = os.path.abspath(start)
     while True:
@@ -799,8 +804,6 @@ def source_text(src, root):
     return None, "source is neither <repo-relative path>:<line> nor `transcript <session-id prefix> line <N>`"
 
 
-SRC_GROUP = None
-SRC_ONE = None
 
 
 def focus_items(text):
@@ -826,65 +829,204 @@ def focus_items(text):
 
 
 def owner_line_numbers(prefix):
-    """(set of the line numbers that are owner messages, None) of the transcript, or (None, why)"""
+    """({line number: timestamp or None} of the transcript's owner messages, None), or (None, why)"""
     t = find_transcript(prefix)
     if not t:
         return None, "no transcript of session {} under ~/.claude/projects".format(prefix)
-    ok = set()
+    ok = {}
     with open(t, "rb") as fh:
         for n, line in enumerate(fh, 1):
+            if b'"user"' not in line and b"queued_command" not in line:
+                continue                             # an owner line is a user line or a queued_command attachment
             o = parse(line)
             if o and owner_text(o):
-                ok.add(n)
+                ok[n] = o.get("timestamp")
     return ok, None
 
 
+def line_stamp(prefix, n):
+    """(timestamp text of line n of the session's transcript, None), or (None, why)"""
+    t = find_transcript(prefix)
+    if not t:
+        return None, "no transcript of session {} under ~/.claude/projects".format(prefix)
+    with open(t, "rb") as fh:
+        for i, line in enumerate(fh, 1):
+            if i == n:
+                o = parse(line)
+                ts = o.get("timestamp") if o else None
+                return (ts, None) if ts else (None, "line {} of transcript {} has no timestamp".format(n, prefix))
+    return None, "transcript {} has no line {}".format(prefix, n)
+
+
+def stamp_utc(ts):
+    """the timezone-aware datetime of a transcript timestamp (ISO 8601, UTC when it carries no offset)"""
+    import datetime
+    d = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+
+
+def local_day(ts):
+    """the machine's local calendar day (YYYY-MM-DD) of a transcript timestamp"""
+    return stamp_utc(ts).astimezone().strftime("%Y-%m-%d")
+
+
+def date_problem(src, stated, stamps):
+    """a problem text when a transcript source's stated date is not the local day of its first cited line, else None (a path source
+    carries the owner's own date and is not checked). stamps caches {(prefix, line): (ts, why)}"""
+    m = SRC_TR.match(src)
+    if not m:
+        return None
+    key = (m.group("s"), int(m.group("a")))
+    if key not in stamps:
+        stamps[key] = line_stamp(*key)
+    ts, why = stamps[key]
+    if ts is None:
+        return "source {!r}: {}".format(src, why)
+    try:
+        actual = local_day(ts)
+    except ValueError:
+        return "source {!r}: timestamp {!r} is not an ISO 8601 time".format(src, ts)
+    if actual != stated:
+        return "source {!r}: the stated date {} is not the local day of that line ({}, from {})".format(src, stated, actual, ts)
+    return None
+
+
+FOCUS_SECTIONS = ("## Foundation", "## Support")
+FOCUS_BULLET = None
+
+
+def focus_bullets(text):
+    """([(section heading, quote, source, date, item text)], [problem text]) of a FOCUS.md: under each `## ` section a bullet is
+    `- "<quote>" (<source>, <YYYY-MM-DD>)`; a wrapped bullet continues until a blank line; any other text is a problem"""
+    global FOCUS_BULLET
+    if FOCUS_BULLET is None:
+        FOCUS_BULLET = re.compile(r'^"(.*)" \((.+), (\d{4}-\d\d-\d\d)\)$', re.S)
+    out, bad = [], []
+    for h, body in sections(text)[1:]:
+        if not h.startswith("## "):
+            continue
+        items, cur = [], None
+        for ln in body:
+            if not ln.strip():
+                cur = None
+            elif ln.startswith("- "):
+                cur = [ln[2:].strip()]
+                items.append(cur)
+            elif cur is not None:
+                cur.append(ln.strip())
+            else:
+                bad.append("text outside a bullet under `{}` (the focus holds only quoted bullets): {}".format(h, ln.strip()[:80]))
+        for it in items:
+            t = norm(" ".join(it))
+            m = FOCUS_BULLET.match(t)
+            if m:
+                out.append((h, m.group(1), m.group(2), m.group(3), t))
+            elif re.search(r"\((?:transcript [^()]*?|[^()]*?:\d+(?:-\d+)?)\)$", t):
+                bad.append("bullet has no date: want - \"<quote>\" (<source>, <YYYY-MM-DD>): {}".format(t[:100]))
+            else:
+                bad.append("malformed bullet, want - \"<quote>\" (<source>, <YYYY-MM-DD>): {}".format(t[:100]))
+    return out, bad
+
+
 def check_focus(path):
-    """list of problems (empty means the FOCUS.md is valid): the grammar, every cited line an owner message, the size"""
+    """list of problems (empty means the FOCUS.md is valid)"""
+    return check_focus_full(path)[0]
+
+
+def check_focus_full(path):
+    """(problems, corrections): the grammar, every quote verbatim in its source (the goal's correction rule), every transcript source an
+    owner message with the date of its local day, Foundation then Support each newest first, the size"""
+    fixes = []
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
     except OSError as e:
-        return ["cannot read {}: {}".format(path, e)]
+        return ["cannot read {}: {}".format(path, e)], fixes
     probs = []
     secs = sections(text)
     heads = [h for h, _ in secs[1:]]
+    bullets, bad = focus_bullets(text)
+    paras, cur = [], None
+    for ln in (secs[1][1] if len(secs) > 1 else []):
+        if not ln.strip():
+            cur = None
+        elif cur is None:
+            cur = [ln.strip()]
+            paras.append(cur)
+        else:
+            cur.append(ln.strip())
+    has_status = any(re.match(r"^Status: (drafted|approved)\b", " ".join(p)) for p in paras)
+    if not has_status and not bullets:
+        probs.append("old format FOCUS.md (no `Status:` line, no quoted bullets with a source and a date): rewrite it as the owner's words "
+                     "with `focus.py quote <session> <line>` and check it with `focus.py check`")
     if not re.match(r"^# Focus: \S", heads[0] if heads else ""):
         probs.append("first heading must be `# Focus: <thread>`")
-    pre = "\n".join(secs[1][1]) if len(secs) > 1 else ""
-    if not re.search(r"^Status: (drafted|approved)\b", pre, re.M):
+    if not has_status:
         probs.append("a `Status: drafted ...` or `Status: approved ...` paragraph must follow the heading")
-    if not any(h.startswith("## ") for h in heads):
-        probs.append("no `## ` section")
-    items, bad = focus_items(text)
+    elif len(paras) > 1:
+        probs.append("text besides the one `Status:` paragraph before the first `## ` section: {}".format(" ".join(paras[1])[:80]))
     probs += bad
-    if not items:
+    sec_heads = [h for h in heads[1:] if h.startswith("## ")]
+    for h in sec_heads:
+        if h not in FOCUS_SECTIONS:
+            probs.append("section `{}` is not Foundation or Support (the focus has exactly `## Foundation`, then `## Support`)".format(h))
+    known = [h for h in sec_heads if h in FOCUS_SECTIONS]
+    if known != [h for h in FOCUS_SECTIONS if h in known]:
+        probs.append("section order: `## Foundation` comes first, then `## Support`")
+    if not sec_heads:
+        probs.append("no `## ` section")
+    if not bullets and not bad:
         probs.append("no bullets")
-    cache = {}
-    for it in items:
-        m = SRC_GROUP.search(it)
-        if not m:
-            probs.append("bullet has no source group `(transcript <session prefix> line N)`: {}".format(it[:100]))
-            continue
-        for one in m.group(1).split("; "):
-            mm = SRC_ONE.match(one)
-            if not mm:
-                probs.append("source {!r} is not `transcript <session prefix> line N` or `lines N, M`".format(one))
-                continue
-            pre_ = mm.group("s")
-            if pre_ not in cache:
-                cache[pre_] = owner_line_numbers(pre_)
-            ok, why = cache[pre_]
+    root = repo_root(os.path.dirname(os.path.abspath(path)))
+    owners, stamps, times = {}, {}, {}
+    for h, q, src, date, it in bullets:
+        m = SRC_TR.match(src)
+        t = None
+        if m:
+            pre_ = m.group("s")
+            if pre_ not in owners:
+                owners[pre_] = owner_line_numbers(pre_)
+            ok, why = owners[pre_]
             if ok is None:
-                probs.append("source {!r}: {}".format(one, why))
+                probs.append("source {!r}: {}".format(src, why))
                 continue
-            for n in (int(x) for x in re.findall(r"\d+", mm.group("n"))):
-                if n not in ok:
-                    probs.append("source {!r}: line {} of transcript {} is not an owner message".format(one, n, pre_))
+            a, b = int(m.group("a")), int(m.group("b") or m.group("a"))
+            nonowner = [n for n in (a, b) if n not in ok]
+            if nonowner:
+                probs.append("source {!r}: line {} of transcript {} is not an owner message".format(src, nonowner[0], pre_))
+                continue
+            dp = date_problem(src, date, stamps)
+            if dp:
+                probs.append(dp)
+            elif ok.get(a):
+                t = stamp_utc(ok[a])
+        tx, why = source_text(src, root)
+        if tx is None:
+            probs.append("source {!r} refused: {}".format(src, why))
+            continue
+        for f in fragments(q):
+            good, fx = match_fragment(f, tx)
+            if not good:
+                probs.append("fragment not verbatim in {} (nor verbatim with spelling and grammar corrected): {!r}".format(src, f[:100]))
+            fixes += [(src, x, y) for x, y in fx]
+        times.setdefault(h, []).append((date, t, src))
+    def older(x, y):
+        """x is older than y: by local day, and within one day by timestamp when both are transcript lines"""
+        return x[0] < y[0] or (x[0] == y[0] and x[1] is not None and y[1] is not None and x[1] < y[1])
+    for h, ts in times.items():
+        for x, y in zip(ts, ts[1:]):
+            if older(x, y):
+                probs.append("`{}` is not newest first: {} is older than the {} after it".format(h, x[2], y[2]))
+    f_, s_ = times.get(FOCUS_SECTIONS[0]), times.get(FOCUS_SECTIONS[1])
+    if f_ and s_:
+        nf = max(f_, key=lambda x: (x[0], x[1] is not None and x[1].timestamp() or 0))
+        ns = max(s_, key=lambda x: (x[0], x[1] is not None and x[1].timestamp() or 0))
+        if older(nf, ns):
+            probs.append("Foundation's newest source ({}) is older than Support's newest ({}): the newest direction is the foundation".format(nf[2], ns[2]))
     n = len(reprint_text([os.path.abspath(path)], "x"))
     if n > MAX_INJECT:
         probs.append("the reprint is {} characters; the limit is 9,800 (the platform moves an additionalContext over 10,000 to a file)".format(n))
-    return probs
+    return probs, fixes
 
 
 def check_goal(path):
@@ -919,11 +1061,15 @@ def check_goal_full(path):
     bad += fbad
     probs += ["malformed bullet or fragment (want - \"<verbatim>\" (<source>, <YYYY-MM-DD>), or a paragraph of such fragments): " + b for b in bad]
     root = repo_root(os.path.dirname(os.path.abspath(path)))
-    for q, src, _ in ws:
+    stamps = {}
+    for q, src, date in ws:
         t, why = source_text(src, root)
         if t is None:
             probs.append("source {!r} refused: {}".format(src, why))
             continue
+        dp = date_problem(src, date, stamps)
+        if dp:
+            probs.append(dp)
         for f in fragments(q):
             ok, fx = match_fragment(f, t)
             if not ok:
@@ -1129,15 +1275,15 @@ def cmd_post_tool_use(d):
                 if not live(c.get("pid"), c.get("tau")):
                     c["pid"], c["tau"] = session_process()
                 c["goals"], c["c_last"], c["fh"] = goals, ctx, {}
-                out = reprint_text(goals, "bound this session", sid, c["fh"])
+                out = reprint_text(goals, "bound this session", sid, c["fh"], tp)
                 log("INFO", sid, "bind", "reprint", goals=goals, context=ctx, source=source_of(goals))
         elif c["goals"] and settle_claim(sid, c, tp, "post-tool-use"):
             c["fh"] = {}
-            out = reprint_text(c["goals"], "after a compaction", sid, c["fh"])
+            out = reprint_text(c["goals"], "after a compaction", sid, c["fh"], tp)
         elif c["goals"] and focus_changed(c["goals"], c.get("fh")):
             changed = focus_changed(c["goals"], c.get("fh"))
             c["fh"] = dict(c.get("fh") or {})
-            out = reprint_text(c["goals"], "the focus was edited since its last reprint", sid, c["fh"])
+            out = reprint_text(c["goals"], "the focus was edited since its last reprint", sid, c["fh"], tp)
             log("INFO", sid, "reprint", "focus-edited", context=ctx, changed=changed, goals=c["goals"], source=source_of(c["goals"]))
             c["c_last"] = ctx if ctx is not None else c.get("c_last")
         elif c["goals"]:
@@ -1150,7 +1296,7 @@ def cmd_post_tool_use(d):
                 log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
             elif ctx - last >= DELTA:
                 c["fh"] = {}
-                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000), sid, c["fh"])
+                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000), sid, c["fh"], tp)
                 log("INFO", sid, "reprint", "cadence", context=ctx, c_last=last, delta=DELTA, goals=c["goals"], source=source_of(c["goals"]))
                 c["c_last"] = ctx
             elif ctx < last:
@@ -1306,7 +1452,9 @@ def cmd_stop(d):
             # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint.
             # The send-back is the one send-back; its reply is judged at the next Stop from the fragments sent (stop_owed).
             fh = {}
-            text = reprint_text(c["goals"], "after a compaction", sid, fh)
+            text = reprint_text(c["goals"], "after a compaction", sid, fh, tp)
+            if not text:
+                return                               # no FOCUS.md left to reprint: the ERROR is logged, nothing is sent back
             with Lock(sid):
                 c = load_cache(sid) or c
                 c["fh"] = fh
@@ -1412,6 +1560,141 @@ def cli_show(args):
     return 0
 
 
+def split_sentences(s):
+    """sentences as the owner typed them: split at . ? ! followed by a space or the end; `...` is inside a sentence, never an end;
+    a line that is only a list marker (a number and one word) is not a sentence"""
+    s = "\n".join(ln for ln in s.split("\n") if not re.match(r"^\s*\d+[.)]?\s+\S+\s*$", ln))
+    out, cur, i = [], 0, 0
+    while i < len(s):
+        c = s[i]
+        if c == ".":
+            j = i
+            while j < len(s) and s[j] == ".":
+                j += 1
+            if j - i == 1 and (j == len(s) or s[j].isspace()):
+                out.append(s[cur:j].strip())
+                cur = j
+            i = j
+            continue
+        if c in "?!" and (i + 1 == len(s) or s[i + 1].isspace()):
+            out.append(s[cur:i + 1].strip())
+            cur = i + 1
+        i += 1
+    if s[cur:].strip():
+        out.append(s[cur:].strip())
+    return [" ".join(x.split()) for x in out if x]
+
+
+QUOTE_USAGE = "usage: focus.py quote SESSION LINE [--sentences A-B[,C]] [--from WORDS] [--ruling \"from=>to\"]...\n"
+
+
+def cli_quote(args):
+    """print one FOCUS.md bullet: the owner's words of a transcript line, corrected by textfix in memory. The raw words are never
+    written to a file or a log; the bullet carries the corrected text, the line and the local day of its timestamp."""
+    import subprocess
+    pos, sentences, frm, rulings, i = [], None, None, [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--sentences", "--from", "--ruling") and i + 1 < len(args):
+            if a == "--sentences":
+                sentences = args[i + 1]
+            elif a == "--from":
+                frm = args[i + 1]
+            else:
+                rulings.append(args[i + 1])
+            i += 2
+        elif a.startswith("-"):
+            sys.stderr.write("focus: quote: unrecognised option {!r}\n{}".format(a, QUOTE_USAGE))
+            return 64
+        else:
+            pos.append(a)
+            i += 1
+    if len(pos) != 2 or not pos[1].isdigit():
+        sys.stderr.write(QUOTE_USAGE)
+        return 64
+    sess, n = pos[0], int(pos[1])
+    groups = []
+    if sentences is not None:
+        for part in sentences.split(","):
+            m = re.match(r"^(\d+)(?:-(\d+))?$", part)
+            if not m or int(m.group(1)) < 1 or int(m.group(2) or m.group(1)) < int(m.group(1)):
+                sys.stderr.write("focus: quote: --sentences wants N, A-B or a comma list of them, not {!r}\n{}".format(sentences, QUOTE_USAGE))
+                return 64
+            groups.append((int(m.group(1)), int(m.group(2) or m.group(1))))
+    rl = []
+    for r in rulings:
+        if "=>" not in r or not r.split("=>", 1)[0]:
+            sys.stderr.write("focus: quote: --ruling wants \"from=>to\", not {!r}\n{}".format(r, QUOTE_USAGE))
+            return 64
+        rl.append(tuple(r.split("=>", 1)))
+    tr = find_transcript(sess)
+    if not tr:
+        sys.stderr.write("focus: quote: no transcript of session {!r} under ~/.claude/projects\n".format(sess))
+        log("ERROR", "-", "cli-quote", "no-transcript", transcript=sess, route="nothing printed")
+        return 1
+    obj = None
+    with open(tr, "rb") as fh:
+        for k, line in enumerate(fh, 1):
+            if k == n:
+                obj = parse(line)
+                break
+    txt = owner_text(obj) if obj else None
+    if not txt:
+        sys.stderr.write("focus: quote: line {} of transcript {} is not an owner message (the lines `focus.py owner` prints)\n".format(n, sess))
+        log("ERROR", "-", "cli-quote", "not-an-owner-message", transcript=sess, line=n, route="nothing printed")
+        return 1
+    ts = obj.get("timestamp")
+    if not ts:
+        sys.stderr.write("focus: quote: line {} of transcript {} has no timestamp, so no date can be stated\n".format(n, sess))
+        log("ERROR", "-", "cli-quote", "no-timestamp", transcript=sess, line=n, route="nothing printed")
+        return 1
+    ss = split_sentences(txt)
+    if not groups:
+        groups = [(1, len(ss))]
+    picked = []
+    for a_, b_ in groups:
+        if b_ > len(ss):
+            sys.stderr.write("focus: quote: line {} has {} sentence(s), not {}\n".format(n, len(ss), b_))
+            log("ERROR", "-", "cli-quote", "sentence-out-of-range", transcript=sess, line=n, have=len(ss), want=b_, route="nothing printed")
+            return 1
+        picked.append(" ".join(ss[a_ - 1:b_]))
+    if frm is not None:
+        k = picked[0].find(frm)
+        if k < 0:
+            sys.stderr.write("focus: quote: --from words {!r} are not in the first selected fragment\n".format(frm))
+            log("ERROR", "-", "cli-quote", "from-not-found", transcript=sess, line=n, route="nothing printed")
+            return 1
+        picked[0] = picked[0][k:]
+    raw = " ... ".join(picked)
+    tool = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tools", "textfix.py")
+    try:
+        r = subprocess.run([sys.executable, tool, "prose"], input=raw, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.stderr.write("focus: quote: textfix could not run ({}); nothing printed, the words are never recorded uncorrected\n".format(type(e).__name__))
+        log("ERROR", "-", "cli-quote", "textfix-failed", transcript=sess, line=n, err=type(e).__name__, route="nothing printed")
+        return 1
+    if r.returncode != 0:
+        sys.stderr.write("focus: quote: textfix prose exited {}; nothing printed\n".format(r.returncode))
+        log("ERROR", "-", "cli-quote", "textfix-failed", transcript=sess, line=n, rc=r.returncode, route="nothing printed")
+        return 1
+    out = r.stdout
+    for ln in r.stderr.splitlines():
+        sys.stderr.write(ln + "\n")
+    for a_, b_ in rl:
+        if a_ not in out:
+            sys.stderr.write("focus: quote: ruling {!r} is not in the corrected text; nothing printed\n".format(a_ + "=>" + b_))
+            log("ERROR", "-", "cli-quote", "ruling-not-found", transcript=sess, line=n, route="nothing printed")
+            return 1
+        out = out.replace(a_, b_, 1)
+        sys.stderr.write("focus: quote: ruling (the supervisor's, not textfix's) {}=>{}\n".format(a_, b_))
+    if "textfix prose: lt" not in r.stderr:
+        sys.stderr.write("focus: quote: read the quote through once: a real-word slip (a wrong word that is a real word) is not detected without a "
+                         "LanguageTool backend; apply it with --ruling\n")
+    sys.stdout.write('- "{}" (transcript {} line {}, {})\n'.format(out.strip(), sess, n, local_day(ts)))
+    log("INFO", "-", "cli-quote", "printed", transcript=sess, line=n, groups=len(groups), rulings=len(rl), corrections=len(r.stderr.splitlines()))
+    return 0
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -1421,6 +1704,8 @@ def main():
         sys.stdout.write(HELP)
         return 0
     cmd, rest = a[0], a[1:]
+    if cmd == "quote":
+        return cli_quote(rest)
     if any(x.startswith("-") for x in rest):
         sys.stderr.write("focus: unrecognised option in {!r}\n{}".format(a, HELP))
         return 64
@@ -1433,7 +1718,12 @@ def main():
                 return 1
         for p in paths:
             fp = focus_beside(p)
-            probs = check_focus(fp) if fp else []
+            if fp is None:
+                sys.stderr.write("focus: bind refused, {} has no FOCUS.md beside it: the reprint carries only a FOCUS.md of the owner's words. "
+                                 "Write one with `focus.py quote <session> <line>` (one bullet per call), then `focus.py check` it.\n".format(p))
+                log("ERROR", "-", "cli-bind", "no-focus", goal=p, route="nothing bound")
+                return 1
+            probs = check_focus(fp)
             if probs:
                 for pr in probs:
                     sys.stderr.write("focus: bind refused, {} fails check: {}\n".format(fp, pr))
@@ -1449,8 +1739,7 @@ def main():
         for p in paths:
             sys.stdout.write("{}{}\n".format(BOUND, p))
         for p in paths:
-            if focus_beside(p):
-                sys.stdout.write("focus: {}\n".format(focus_beside(p)))
+            sys.stdout.write("focus: {}\n".format(focus_beside(p)))
         return 0
     if cmd == "unbind" and not rest:
         sys.stdout.write(UNBOUND_LINE + "\n")
@@ -1461,7 +1750,7 @@ def main():
         return cli_owner(rest[0])
     if cmd == "check" and len(rest) == 1:
         if is_focus(rest[0]):
-            probs, fixes = check_focus(rest[0]), []
+            probs, fixes = check_focus_full(rest[0])
         else:
             probs, fixes = check_goal_full(rest[0])
             fp = focus_beside(rest[0])
@@ -1472,7 +1761,7 @@ def main():
             log("ERROR", "-", "cli-check", "refused", goal=os.path.abspath(rest[0]), problems=len(probs), first=probs[0])
             return 1
         with open(rest[0], encoding="utf-8") as fh:
-            nq = len(focus_items(fh.read())[0]) if is_focus(rest[0]) else len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))
+            nq = len(focus_bullets(fh.read())[0]) if is_focus(rest[0]) else len((lambda t: words(t)[0] + words(t, FULL_H)[0])(fh.read()))
         sys.stdout.write("ok: {} quotes in their sources, {} corrections{}\n".format(
             nq, len(fixes), ": " + "; ".join("{}: {} -> {}".format(sr, a or "(none)", b or "(none)") for sr, a, b in fixes) if fixes else ""))
         return 0

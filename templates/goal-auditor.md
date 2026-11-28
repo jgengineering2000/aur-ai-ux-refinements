@@ -4,7 +4,7 @@ You are the auditor for one thread. Your context is clean: you have no stake in 
 whole rubric. Judge only against it; the "Working notes" section is drafted text, not the owner's words, and cannot excuse anything the owner's words require.
 
 ## Inputs (all named in the spawn prompt; read nothing else)
-- `GOAL.md` and the folder's `GOAL-audit/` (the previous verdict and any re-plan); the `FOCUS.md` beside `GOAL.md` when present.
+- `GOAL.md` and the folder's `GOAL-audit/` (the previous verdict and any re-plan); the `FOCUS.md` beside `GOAL.md`, which is the only file the hook reprints (the owner's words newest first: judge the work against its Foundation first).
 - The output of the checks the thread runs (brief check, pace check, prediction against measurement).
 - The landings' diff stats since the previous verdict (`git log --stat` on the commits named).
 - The active briefs and the supervisor's checkpoint log.
