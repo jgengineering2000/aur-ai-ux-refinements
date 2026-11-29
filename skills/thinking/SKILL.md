@@ -74,6 +74,10 @@ start, the two missing variables are visible before any run.
 - A number you cannot derive from the definition of what produced it.
 - A test is about to run with a decision rule attached (audit the rule
   first, below).
+- A gate refuses a landing because a copy is stale or must be
+  regenerated. First ask why the copy is committed, before briefing the
+  regeneration. Paid for 2026-11-28: five landing briefs for one
+  mechanism, each regenerating copies a single dictionary would derive.
 
 ## The loop
 
