@@ -219,6 +219,7 @@ The model is standard; naming the theory lets a design be checked against it rat
   property of something other than the row. Either split the relation or move the column to the entity it describes.
 - **A deliberate denormalisation is a cache:** named as one, derived from the normal form by a stated rule, and
   invalidated when its source changes. Anything else is an accident.
+- **A fact is stored once.** A file that committed files can derive is a cache: derive it, never commit it.
 
 ## The design checks — run them on every table before it is built
 
