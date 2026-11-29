@@ -2,33 +2,30 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Jonathan George
 """
-focus — keeps a line of work's GOAL.md (the owner's own words) in front of the model and the owner, per session.
+focus — keeps a line of work's FOCUS.md (the owner's own words) in front of the model, per session.
 
-WHY. A supervisor under load drifts off the goal. The goal is a GOAL.md; this tool reprints it, isolated per session,
-and checks the reprint reached the owner. Grammar of GOAL.md and the procedure: the `focus` skill.
+WHY. A supervisor under load drifts off the owner's direction. This tool injects the FOCUS.md beside a bound GOAL.md into the model's
+context, isolated per session, and never into the reply. Grammar of GOAL.md and FOCUS.md and the procedure: the `focus` skill.
 
 HOOK MODE (no arguments; one hook JSON object on stdin; the event is hook_event_name). Events that carry agent_id are ignored.
-  PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) reprints, and spends a pending
-                compaction claim; any other call confirms a pending claim (one reprint) or reprints when the context has
-                grown by DELTA tokens since the last reprint
+  PostToolUse   a Bash call of `focus.py bind|unbind` binds or unbinds this session and (bind) injects, and spends a pending
+                compaction claim; any other call confirms a pending claim (one injection) or injects when the context has
+                grown by DELTA tokens since the last one
   SessionStart  prunes dead sessions' caches; source=compact only records a claim (a delegate's compaction runs it too, under
                 this session's id and transcript, without agent_id), confirmed by the session's own compact_boundary at its
-                next PostToolUse or Stop, which reprints once; a missing cache is re-derived (resume)
+                next PostToolUse, which injects once; a missing cache is re-derived (resume)
   SessionEnd    deletes this session's cache
-  Stop          if a reprint emitted since the last Stop judged one is not in the reply after it, blocks once naming the
-                missing quotes (read from the injected text); reads only the transcript after that reprint. A confirmed
-                claim with no tool since is sent back once with the reprint, and the reply to it is judged at the next
-                Stop (ERROR if the quotes are missing; never a second block)
-The reprint is additionalContext carrying one instruction: put the block verbatim in the reply. (A hook's systemMessage
-does not show in the VS Code panel: measured 2026-11-12.)
+  Stop          nothing: a reply is never sent back for the focus
+The injection is additionalContext: the FOCUS.md, one line saying to keep it in view and NOT print it, and R(e), the skills this
+session invoked whose last load lies before its last compaction or more than DELTA tokens back (each body while the total stays
+under MAX_INJECT characters, else one line "re-read the <name> skill: <path>"). The log keeps one `inject` line per injection: the
+reason (the event), the bytes, the skills and pointers.
 
 TRUTH AND CACHE. The binding of a session is what the CLI reported binding in the output of the newest successful
 `focus.py bind|unbind` Bash call in its transcript: the `bound: <absolute path>` lines under a `focus: bind <N>` line, or
 the `focus: unbound` line. The command text is never re-parsed, so a `cd`, a relative path or a refusal is resolved by the
-CLI alone. The cache ${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session> {pid, tau, goals, c_last, owed_from} is derived
-from that and can be deleted at any time: a rebuild re-derives the binding and owed_from (the transcript offset of the
-reprint no Stop has judged yet: the newest one after the owner's last message whose quotes the reply does not carry) in one
-pass over the transcript. A session whose process is gone (pid missing or its starttime differs) is pruned.
+CLI alone. The cache ${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session> {pid, tau, goals, c_last, fh, sk} is derived
+from that and can be deleted at any time: a rebuild re-derives the binding in one pass over the transcript. A session whose process is gone (pid missing or its starttime differs) is pruned.
 
 CLI.  focus.py bind GOAL.md...  | unbind | show [session] | owner SESSION | check GOAL.md | prune | --help
 Exit: 0 ok, 1 refused, 64 bad invocation (an unrecognized argument runs nothing).
@@ -375,67 +372,37 @@ def result_text(block):
     return "\n".join(b.get("text") or "" for b in (c or []) if isinstance(b, dict) and b.get("type") == "text")
 
 
-def injection_text(o):
-    """the text of a focus reprint injected as an attachment line, or None"""
-    if o.get("type") != "attachment":
-        return None
-    c = (o.get("attachment") or {}).get("content")
-    t = "\n".join(str(x) for x in c) if isinstance(c, list) else str(c or "")
-    return t if MARK in t else None
-
-
 def recover(path):
-    """(goals, owed_from) re-derived from the transcript in one pass over the whole file (paid only when the cache is
-    missing). goals: what the CLI reported in the newest successful bind/unbind. owed_from: the byte offset of the newest
-    focus reprint when it comes after the last message the owner typed (so it belongs to this turn) and the assistant
-    text after it does not yet carry every quote it injected; else None."""
+    """the goals re-derived from the transcript in one pass over the whole file (paid only when the cache is missing): what the
+    CLI reported in the newest successful bind/unbind"""
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
     except OSError:
-        return [], None
+        return []
     if b"focus.py" not in raw:
-        return [], None
-    markb, headb, unb = MARK.encode(), BIND_HEAD.encode(), UNBOUND_LINE.encode()
+        return []
+    headb, unb = BIND_HEAD.encode(), UNBOUND_LINE.encode()
     calls, goals = set(), []
-    inj_off, inj_text, after, last_user = None, None, [], -1
-    pos = 0
     for line in raw.split(b"\n"):
-        start = pos
-        pos += len(line) + 1
         bindcall = b"focus.py" in line and b'"tool_use"' in line
         result = bool(calls) and b"tool_result" in line and (headb in line or unb in line)
-        human = b'"type":"user"' in line and b'"tool_result"' not in line
-        text = inj_off is not None and b'"type":"assistant"' in line and b'"text"' in line
-        if not (markb in line or bindcall or result or human or text):
+        if not (bindcall or result):
             continue
         o = parse(line)
         if not o:
             continue
-        t = injection_text(o) if markb in line else None
-        if t is not None:
-            inj_off, inj_text, after = start, t, []
-            continue
         if o.get("type") == "assistant" and not o.get("isSidechain"):
-            if inj_off is not None:
-                after.append(all_text(o))
             for b in blocks(o.get("message")):
                 if b.get("type") == "tool_use" and b.get("name") == "Bash" and "focus.py" in ((b.get("input") or {}).get("command") or ""):
                     calls.add(b.get("id"))
         elif o.get("type") == "user":
-            if human and owner_text(o) is not None:
-                last_user = start
             for b in blocks(o.get("message")):
                 if b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not b.get("is_error"):
                     ob = output_binding(result_text(b))
                     if ob:
                         goals = ob[1]
-    owed = None
-    if inj_off is not None and inj_off > last_user:
-        nt = norm("\n".join(after))
-        if any(f not in nt for _, frags in injected_goals(inj_text) for f in frags):
-            owed = inj_off
-    return goals, owed
+    return goals
 
 
 # ---------------------------------------------------------------- GOAL.md
@@ -683,11 +650,6 @@ def sha(raw):
     return hashlib.sha1(raw).hexdigest()
 
 
-def what_of(paths):
-    """the word the instruction text uses for what a reprint of these paths carries"""
-    return "focus"
-
-
 def focus_changed(goals, seen):
     """[FOCUS.md path] of the goals whose FOCUS.md differs (by hash) from the one this session last reprinted"""
     out = []
@@ -734,9 +696,99 @@ def focus_status(sid, tp, focus_texts):
             "The focus may not hold the owner's latest direction.".format(n, last, newest))
 
 
-def reprint_text(goals, reason, sid=None, seen=None, tp=None):
-    """The reprint carries only a FOCUS.md. seen, when given, is filled with {FOCUS.md path: sha1 of the bytes reprinted}. A goal
-    whose FOCUS.md is missing or unreadable reprints nothing (ERROR logged); the goal is never its stand-in. "" when nothing is left."""
+NO_PRINT = ("Keep what follows in view while you work. It is context for you, not text for the reply: do NOT print it, "
+            "quote it or copy it into your reply (owner, 2026-11-29: never print the foundation again).")
+
+
+def skill_loads(tp):
+    """({skill name: (byte offset, context tokens at the call or None)} of the newest Skill call per name, byte offset of the newest
+    compact_boundary or -1) read from the session's transcript. Only the lines that name the Skill tool or the boundary are parsed."""
+    try:
+        with open(tp, "rb") as fh:
+            raw = fh.read()
+    except OSError as e:
+        log("ERROR", None, "skills", "transcript-unreadable", transcript_path=tp, err=str(e), route="no skill is refreshed this time")
+        return {}, -1
+    loads, boundary, pos = {}, -1, 0
+    for line in raw.split(b"\n"):
+        start = pos
+        pos += len(line) + 1
+        if b'"compact_boundary"' in line:
+            o = parse(line)
+            if o and o.get("type") == "system" and o.get("subtype") == "compact_boundary":
+                boundary = start
+        elif b'"name":"Skill"' in line and b'"type":"assistant"' in line:
+            o = parse(line)
+            if not o or o.get("type") != "assistant" or o.get("isSidechain"):
+                continue
+            m = o.get("message") or {}
+            u = m.get("usage") or {}
+            n = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+            for b in blocks(m):
+                name = (b.get("input") or {}).get("skill") if b.get("type") == "tool_use" and b.get("name") == "Skill" else None
+                if isinstance(name, str) and name:
+                    loads[name] = (start, n or None)
+    return loads, boundary
+
+
+def stale_skills(tp, ctx, sk):
+    """R(e): the skills this session invoked whose last load (the Skill call, or a refresh this hook injected: sk {name: [offset,
+    context]}) lies before the last compaction or more than DELTA tokens behind ctx, in the order first loaded"""
+    loads, boundary = skill_loads(tp)
+    out = []
+    for name, (off, at) in loads.items():
+        if name in sk and sk[name][0] > off:
+            off, at = sk[name]
+        if off < boundary or (ctx is not None and at is not None and ctx - at > DELTA):
+            out.append(name)
+    return out
+
+
+def skill_file(name, cwd):
+    """the SKILL.md of a skill by name: the repo's .claude/skills, then the user's; None when neither holds it (a plugin skill)"""
+    bases = []
+    root = repo_root(cwd) if cwd else None
+    if root:
+        bases.append(os.path.join(root, ".claude", "skills"))
+    bases.append(os.path.join(os.path.expanduser("~"), ".claude", "skills"))
+    for b in bases:
+        p = os.path.join(b, name, "SKILL.md")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def skill_parts(names, room, cwd, sid=None):
+    """(parts, injected [(name, ...)], pointers [name]): each stale skill's body while the total stays within `room` characters,
+    else one pointer line: re-read the <name> skill: <path>"""
+    parts, injected, pointers = [], [], []
+    for name in names:
+        p = skill_file(name, cwd)
+        body = None
+        if p:
+            try:
+                with open(p, "rb") as fh:
+                    body = fh.read().decode("utf-8", "replace").strip("\n")
+            except OSError as e:
+                log("ERROR", sid, "skills", "skill-unreadable", skill=name, path=p, err=str(e), route="a pointer line instead of the body")
+        block = "SKILL-BEGIN {} ({} bytes)\n{}\nSKILL-END".format(name, len(body.encode()), body) if body is not None else None
+        if block is not None and len(block) + 2 <= room:
+            parts.append(block)
+            room -= len(block) + 2
+            injected.append(name)
+            continue
+        line = "re-read the {} skill: {}".format(name, p) if p else "re-read the {} skill: invoke it again with the Skill tool".format(name)
+        parts.append(line)
+        room -= len(line) + 2
+        pointers.append(name)
+    return parts, injected, pointers
+
+
+def reprint_text(goals, reason, sid=None, seen=None, tp=None, ctx=None, sk=None, info=None, cwd=None):
+    """What goes into the model's context: the FOCUS.md of each goal, a do-not-print line, the FOCUS-STATUS line, and R(e) (the stale
+    skills, in `sk`'s terms, bodies while they fit under MAX_INJECT, else pointer lines). seen, when given, is filled with
+    {FOCUS.md path: sha1 of the bytes}; sk with {skill: [offset, context]} for each body injected; info with {"skills", "pointers"}.
+    A goal whose FOCUS.md is missing or unreadable adds nothing (ERROR logged); the goal is never its stand-in. "" when nothing is left."""
     entries = []
     for g in goals:
         fp = g if is_focus(g) else focus_beside(g)
@@ -753,14 +805,23 @@ def reprint_text(goals, reason, sid=None, seen=None, tp=None):
             log("ERROR", sid, "reprint", "focus-unreadable", focus=fp, err=e, reason=reason, route="nothing is reprinted for this goal")
     if not entries:
         return ""
-    parts = ["{} ({}). The owner's rule: the focus is reprinted in your reply. In your next reply, before any decision, put each "
-             "block below between its FOCUS-BEGIN and FOCUS-END lines verbatim (every bullet word for word), then end it with its "
-             "link line. A Stop hook reads your reply back and sends it back once if a bullet is missing.".format(MARK, reason)]
+    parts = ["{} ({}). {}".format(MARK, reason, NO_PRINT)]
     status = focus_status(sid, tp, [b for _, b in entries]) if sid and tp else None
     if status:
         parts.append(status)
     for path, body in entries:
-        parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END\nLink line: [{}]({})".format(PATH_KEY, path, len(body.encode()), body, path, path))
+        parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END".format(PATH_KEY, path, len(body.encode()), body))
+    injected, pointers = [], []
+    if tp and sk is not None and os.path.isfile(tp):
+        names = stale_skills(tp, ctx, sk)
+        if names:
+            room = MAX_INJECT - len("\n\n".join(parts)) - 2
+            sparts, injected, pointers = skill_parts(names, room, cwd, sid)
+            parts.extend(sparts)
+            for n in injected:
+                sk[n] = [transcript_size(tp) or 0, ctx]
+    if info is not None:
+        info["skills"], info["pointers"] = injected, pointers
     return "\n\n".join(parts)
 
 
@@ -1178,11 +1239,11 @@ def ensure_cache(sid, tp):
         if c is not None:
             return c
         pid, tau = session_process()
-        goals, owed = recover(tp) if tp else ([], None)
+        goals = recover(tp) if tp else []
         goals = [g for g in goals if os.path.isfile(g)]
-        c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None, "owed_from": owed}
+        c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
         save_cache(sid, c)
-        log("INFO", sid, "recover", "cache-rebuilt-from-transcript", goals=goals, owed_from=owed, pid=pid, tau=tau, transcript=tp)
+        log("INFO", sid, "recover", "cache-rebuilt-from-transcript", goals=goals, pid=pid, tau=tau, transcript=tp)
     return c
 
 
@@ -1192,12 +1253,6 @@ def transcript_size(tp):
         return os.path.getsize(tp) if tp else None
     except OSError:
         return None
-
-
-def mark_owed(c, tp):
-    """a reprint is being emitted: its injection lands after the transcript's present end; keep the oldest unjudged one"""
-    if c.get("owed_from") is None:
-        c["owed_from"] = transcript_size(tp)
 
 
 def own_boundary(tp, off):
@@ -1272,6 +1327,12 @@ def cmd_post_tool_use(d):
             return                                   # the fast path for an unbound session
     ctx = context_tokens(tp) if tp and os.path.isfile(tp) else None
     out = None
+    why, info = None, {}
+
+    def rp(goals, reason):
+        nonlocal why
+        why = reason
+        return reprint_text(goals, reason, sid, c["fh"], tp, ctx=ctx, sk=c.setdefault("sk", {}), info=info, cwd=d.get("cwd"))
     with Lock(sid):
         c = load_cache(sid) or {"pid": None, "tau": None, "goals": [], "c_last": None}
         if binding is not None:
@@ -1283,7 +1344,7 @@ def cmd_post_tool_use(d):
                 c.pop("claim_agent_type", None)
             c["seen_off"] = transcript_size(tp)      # a bind's reprint (or an unbind) accounts for every earlier boundary
             if kind == "unbind":
-                c["goals"], c["c_last"], c["owed_from"], c["fh"] = [], None, None, {}
+                c["goals"], c["c_last"], c["fh"], c["sk"] = [], None, {}, {}
                 log("INFO", sid, "unbind", "explicit")
             else:
                 goals = [g for g in paths if os.path.isfile(g)]
@@ -1294,15 +1355,15 @@ def cmd_post_tool_use(d):
                 if not live(c.get("pid"), c.get("tau")):
                     c["pid"], c["tau"] = session_process()
                 c["goals"], c["c_last"], c["fh"] = goals, ctx, {}
-                out = reprint_text(goals, "bound this session", sid, c["fh"], tp)
+                out = rp(goals, "bound this session")
                 log("INFO", sid, "bind", "reprint", goals=goals, context=ctx, source=source_of(goals))
         elif c["goals"] and settle_claim(sid, c, tp, "post-tool-use"):
             c["fh"] = {}
-            out = reprint_text(c["goals"], "after a compaction", sid, c["fh"], tp)
+            out = rp(c["goals"], "after a compaction")
         elif c["goals"] and focus_changed(c["goals"], c.get("fh")):
             changed = focus_changed(c["goals"], c.get("fh"))
             c["fh"] = dict(c.get("fh") or {})
-            out = reprint_text(c["goals"], "the focus was edited since its last reprint", sid, c["fh"], tp)
+            out = rp(c["goals"], "the focus was edited since its last reprint")
             log("INFO", sid, "reprint", "focus-edited", context=ctx, changed=changed, goals=c["goals"], source=source_of(c["goals"]))
             c["c_last"] = ctx if ctx is not None else c.get("c_last")
         elif c["goals"]:
@@ -1315,7 +1376,7 @@ def cmd_post_tool_use(d):
                 log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
             elif ctx - last >= DELTA:
                 c["fh"] = {}
-                out = reprint_text(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000), sid, c["fh"], tp)
+                out = rp(c["goals"], "context +{}k since the last reprint".format((ctx - last) // 1000))
                 log("INFO", sid, "reprint", "cadence", context=ctx, c_last=last, delta=DELTA, goals=c["goals"], source=source_of(c["goals"]))
                 c["c_last"] = ctx
             elif ctx < last:
@@ -1325,11 +1386,11 @@ def cmd_post_tool_use(d):
                 return
         else:
             return
-        if out:
-            mark_owed(c, tp)
         save_cache(sid, c)
     if out:
         emit("PostToolUse", out, sid)
+        log("INFO", sid, "inject", "injected", reason=why, hook="PostToolUse", bytes=len(out.encode()), skills=",".join(info.get("skills") or []) or None, pointers=",".join(info.get("pointers") or []) or None,
+            route="focus and the stale skills went into the model's context only; the reply is never asked to carry them")
 
 
 def cmd_session_start(d):
@@ -1342,10 +1403,10 @@ def cmd_session_start(d):
     with Lock(sid):
         c = load_cache(sid)
         if c is None:
-            goals, owed = recover(tp) if tp and os.path.isfile(tp) else ([], None)
+            goals = recover(tp) if tp and os.path.isfile(tp) else []
             goals = [g for g in goals if os.path.isfile(g)]
-            c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None, "owed_from": owed}
-            log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, owed_from=owed, pid=pid, tau=tau)
+            c = {"pid": pid, "tau": tau, "goals": goals, "c_last": None}
+            log("INFO", sid, "session-start", "cache-built", source=src, goals=goals, pid=pid, tau=tau)
         c["pid"], c["tau"] = pid, tau
         if src == "compact" and c["goals"]:
             if c.get("claim_off") is None:           # two claims before one boundary are one claim: the oldest stands
@@ -1371,150 +1432,9 @@ def cmd_session_end(d):
     log("INFO", sid, "session-end", "cache-deleted")
 
 
-def injected_goals(s):
-    """[(goal path, [fragments])] of one reprint as injected: the quotes are read from the injected text itself, so an edit
-    to the goal file after the reprint never asks the model for words it was not shown"""
-    out = []
-    for part in s.split(PATH_KEY)[1:]:
-        path = part.split("\n", 1)[0].strip()
-        m = re.search(r"^FOCUS-BEGIN \(\d+ bytes\)\n(.*?)\nFOCUS-END$", part, re.S | re.M)
-        if m and is_focus(path):
-            out.append((path, focus_items(m.group(1))[0]))
-        elif m:
-            ws, _ = words(m.group(1))
-            out.append((path, [f for q, _, _, _ in ws for f in fragments(q)]))
-    return out
-
-
-def owed_since(tp, off, last_msg):
-    """(owed [(goal path, missing fragments)], reprints found, bytes read): every reprint injected at or after byte `off`
-    of the transcript, judged against the main-thread assistant text after it plus last_assistant_message. Reads only
-    the text after the first unjudged reprint and parses only the lines that can matter."""
-    with open(tp, "rb") as fh:
-        fh.seek(off)
-        raw = fh.read()
-    markb = MARK.encode()
-    injs, texts = [], []
-    for line in raw.split(b"\n"):
-        if markb not in line and not (b'"type":"assistant"' in line and b'"text"' in line):
-            continue
-        o = parse(line)
-        if not o:
-            continue
-        t = injection_text(o)
-        if t is not None:
-            injs.append((len(texts), injected_goals(t)))
-        elif o.get("type") == "assistant" and not o.get("isSidechain"):
-            texts.append(all_text(o))
-    owed = []
-    for k, goals in injs:
-        nt = norm("\n".join(texts[k:]) + "\n" + (last_msg or ""))
-        for g, frags in goals:
-            miss = [f for f in frags if f not in nt]
-            if miss:
-                owed.append((g, miss))
-    return owed, len(injs), len(raw)
-
-
-def judged(sid, off):
-    """the reprints from byte `off` are judged: clear owed_from unless a newer reprint replaced it"""
-    with Lock(sid):
-        c = load_cache(sid)
-        if c is not None and c.get("owed_from") == off:
-            c["owed_from"] = None
-            save_cache(sid, c)
-
-
-def judge_stop_owed(sid, c, tp, d):
-    """the reply to a compaction's Stop send-back (a reprint carried in the block reason, so never injected into the
-    transcript as context): every fragment sent must be in the main-thread text written since, or in last_assistant_message.
-    Never a second block (send-back-once): a miss is ERROR with the route, a carry INFO."""
-    so = c.get("stop_owed") or {}
-    texts = []
-    try:
-        with open(tp, "rb") as fh:
-            fh.seek(so.get("off") or 0)
-            for line in fh.read().split(b"\n"):
-                if b'"type":"assistant"' in line and b'"text"' in line:
-                    o = parse(line)
-                    if o and o.get("type") == "assistant" and not o.get("isSidechain"):
-                        texts.append(all_text(o))
-    except OSError as e:
-        log("ERROR", sid, "stop", "stop-owed-transcript-unreadable", transcript_path=tp, err=str(e), route="judged on last_assistant_message alone")
-    nt = norm("\n".join(texts) + "\n" + (d.get("last_assistant_message") or ""))
-    owed = [(g, [f for f in frags if f not in nt]) for g, frags in (so.get("goals") or [])]
-    owed = [(g, m) for g, m in owed if m]
-    if owed:
-        desc = "; ".join("{} lacks {}".format(g, " | ".join(repr(m[:70]) for m in miss[:3])) for g, miss in owed)
-        log("ERROR", sid, "stop", "owed-after-block-allowed", owed=desc, stop_owed_from=so.get("off"),
-            route="the compaction reprint sent back at the last Stop is not in the reply; send-back-once, so the stop is let through")
-    else:
-        log("INFO", sid, "stop", "allow-reprint-carried", reprints=len(so.get("goals") or []), stop_owed_from=so.get("off"), route="compaction-stop-send-back")
-    with Lock(sid):
-        c2 = load_cache(sid)
-        if c2 is not None and c2.get("stop_owed") == so:
-            c2.pop("stop_owed", None)
-            save_cache(sid, c2)
-
-
 def cmd_stop(d):
-    sid, tp = d.get("session_id"), d.get("transcript_path")
-    if not sid or not tp or not os.path.isfile(tp):
-        return
-    c = ensure_cache(sid, tp)
-    if c["goals"] and c.get("claim_off") is not None and not d.get("stop_hook_active"):
-        with Lock(sid):
-            c = load_cache(sid) or c
-            confirmed = settle_claim(sid, c, tp, "stop")
-            save_cache(sid, c)
-        if confirmed:
-            # no tool ran since the compaction, so there is no PostToolUse to carry it: send the stop back once with the reprint.
-            # The send-back is the one send-back; its reply is judged at the next Stop from the fragments sent (stop_owed).
-            fh = {}
-            text = reprint_text(c["goals"], "after a compaction", sid, fh, tp)
-            if not text:
-                return                               # no FOCUS.md left to reprint: the ERROR is logged, nothing is sent back
-            with Lock(sid):
-                c = load_cache(sid) or c
-                c["fh"] = fh
-                c["stop_owed"] = {"off": transcript_size(tp), "goals": injected_goals(text)}
-                save_cache(sid, c)
-            sys.stdout.write(json.dumps({"decision": "block", "reason": "FOCUS: this session was compacted and no tool ran since, so "
-                                         "the {} is reprinted here. Put each block verbatim in your reply, before your decisions, ending with its link line.\n\n".format(what_of(c["goals"])) + text}))
-            return
-    if c.get("stop_owed"):
-        judge_stop_owed(sid, c, tp, d)
-        c = load_cache(sid) or c
-    off = c.get("owed_from")
-    if off is None:
-        if c["goals"]:
-            log("INFO", sid, "stop", "allow-no-reprint-pending", goals=c["goals"])
-        return
-    size = os.path.getsize(tp)
-    if not isinstance(off, int) or off > size:
-        log("ERROR", sid, "stop", "owed-offset-invalid-allowed", owed_from=off, size=size)
-        judged(sid, off)
-        return
-    owed, n, nread = owed_since(tp, off, d.get("last_assistant_message"))
-    if not owed:
-        if n:
-            log("INFO", sid, "stop", "allow-reprint-carried", reprints=n, owed_from=off, bytes_read=nread)
-        else:
-            # a reprint was owed (SessionStart or cadence marked it) and this transcript holds none from that offset: the platform put
-            # it in another context (another transcript's compaction run under this session id) or the injection never landed.
-            # The stop is let through, as before, but never silently.
-            log("WARNING", sid, "stop", "allow-no-reprint-in-transcript", reprints=0, owed_from=off, bytes_read=nread, transcript_path=tp,
-                route="the reprint owed from this offset was not injected into this transcript; it went to another context or never landed, so there is nothing here to send back for")
-        judged(sid, off)
-        return
-    desc = "; ".join("{} lacks {}".format(g, " | ".join(repr(m[:70]) for m in miss[:3]) + (" (+{} more)".format(len(miss) - 3) if len(miss) > 3 else "")) for g, miss in owed)
-    if d.get("stop_hook_active"):
-        log("ERROR", sid, "stop", "owed-after-block-allowed", owed=desc, owed_from=off, bytes_read=nread)
-        judged(sid, off)
-        return
-    log("INFO", sid, "stop", "block-once", owed=desc, owed_from=off, bytes_read=nread)
-    sys.stdout.write(json.dumps({"decision": "block", "reason": "FOCUS: the {} reprint injected this turn is not in your reply ({}). Put each "
-                                 "reprinted block verbatim in your reply, before your decisions, ending with its link line.".format(what_of([g for g, _ in owed]), desc)}))
+    """A Stop is never sent back for the focus: the reprint is context for the model, not text for the reply."""
+    return
 
 
 HANDLERS = {"PostToolUse": cmd_post_tool_use, "SessionStart": cmd_session_start, "SessionEnd": cmd_session_end, "Stop": cmd_stop}

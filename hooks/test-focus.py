@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Jonathan George
 """
-test-focus: executable decision table for focus.py, the hook and CLI that reprint a GOAL.md per session.
+test-focus: executable decision table for focus.py, the hook and CLI that inject a FOCUS.md (and the stale skills) into the model's context per session.
 Every hook is run as the harness runs it: a process named `claude` (a symlink to python) is the parent, so the hook's
 session-process lookup is real. Fixtures are synthetic: no real transcript text, no picture names, no home path.
 
@@ -377,11 +377,11 @@ def main():
     #   b(beta)   a record {type: system, subtype: compact_boundary} as its own line of T at byte beta. S's own
     #             compaction writes one after its SS returns and before S's next event (beta > off); an A_i writes none
     #             to T (it writes its boundary to its own transcript)
-    #   E         S's own next event: PostToolUse, or Stop with stop_hook_active false
+    #   E         S's own next event: PostToolUse (a Stop settles nothing: it is never sent back)
     # State kappa (the claim, an offset or none), c_last (the context at the last reprint, or none).
     #   SS(off):  kappa := kappa if kappa is set else off; nothing emitted; c_last unchanged
     #   E:        if kappa is set: B := {beta in T : beta >= min(sigma, kappa)} (Round 4, below); kappa := none;
-    #             B nonempty -> c_last := none and E carries one reprint (PostToolUse: the context; Stop: sent back once)
+    #             B nonempty -> c_last := none and E carries one injection (as PostToolUse context)
     #             B empty    -> nothing emitted, c_last unchanged, logged INFO with the route
     #   every own E (and bind, unbind): sigma := |T| after it is handled
     #   bind / unbind: kappa := none (the bind's own reprint is the one the context needs; an unbound session owes none)
@@ -389,10 +389,9 @@ def main():
     # compactions of other contexts alone give none and leave c_last as it was. Event orders, and the case for each:
     #   O1 own SS, b, PostToolUse                  "sk"   O2 delegate SS, PostToolUse             "dg"
     #   O3 delegate SS, own SS, b, PostToolUse      "do"   O4 own SS, b, delegate SS, PostToolUse  "od"
-    #   O5 own SS, b, Stop with no tool between     "st"   O6 delegate SS, Stop with no tool        "ds"
+    #   O5 own SS, b, Stop with no tool between (silent), PostToolUse "st"   O6 delegate SS, Stop with no tool        "ds"
     #   O7 own SS, b, own SS, b (second compaction before confirmation), PostToolUse                "tw"
     #   O8 own SS, b, SessionStart(resume), PostToolUse "rs"   O9 delegate SS, a boundary quoted in a tool result "qt"
-    #   O5b the reply to O5's send-back, judged at the next Stop (a miss is ERROR, never a second block) "sr", "sq"
     #   O10 own SS, b, then a bind or an unbind as the next event "bd", "ub"   O11 manual /compact then Stop: "mc" below
     #   O12 own SS, b, the claim judged while T is unreadable (kept, WARNING), then a readable event "ur"
     #   O13 own b written BEFORE its SS (beta < off: the order is a realization window, not a guarantee), PostToolUse "bb";
@@ -402,8 +401,8 @@ def main():
     # in T belongs to S (a delegate writes its own to its own transcript), and every one before sigma was in T at an own
     # event already, so B holds exactly S's compactions since its last own event, whichever side of SS they were written.
     # Every O-case was run against the hook before the claim design (it reprinted at SS and reset c_last there) and fails
-    # on it: a reprint at a claim, c_last reset, or two reprints for one boundary. O5b and O10 also fail on the first claim
-    # design (the send-back's reply was never judged; a bind or unbind left the claim to reprint again).
+    # on it: a reprint at a claim, c_last reset, or two reprints for one boundary. O10 also fails on the first claim
+    # design (a bind or unbind left the claim to reprint again).
     with fx() as d:
         f = Fx(d)
         g1 = f.goal("one")
@@ -464,41 +463,24 @@ def main():
             check(n == 1, "{} delegate and own compactions interleaved ({} first): one reprint".format(
                 "O3" if sid == "do" else "O4", first.__name__), n)
 
-        # O5: no tool between the compaction and the stop
+        # O5: no tool between the compaction and the stop: the Stop sends nothing back and keeps the claim; the next tool call carries it once
         f.bind("st", g1, tokens=150000)
         n = own("st")
         r1 = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
         r2 = f.run(f.ev("Stop", "st", stop_hook_active=False, last_assistant_message="a"))
-        check(shown(r1) == 1, "O5 a compaction then a stop with no tool: the Stop sends back with the reprint", r1["out"][:200])
-        check(n == 0 and shown(r1) + shown(r2) == 1, "O5 exactly once over the compaction and two stops, and from the Stop", (n, r2["out"][:100]))
-        # O5b: the reply to that send-back is read back like any reprint; the send-back-once rule holds, so a miss is ERROR, never silent
-        for sid, reply, rule, level in (("sr", "a reply without the goal", "owed-after-block-allowed", "ERROR"),
-                                        ("sq", "{} and {}".format(B1, B2), "allow-reprint-carried", "INFO")):
-            f.inject(sid, ctx_of(f.bind(sid, g1, tokens=150000)))
-            f.asst(sid, tokens=151000, text="{} and {}".format(B1, B2))
-            f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="ok"))      # the bind's own reprint, judged
-            own(sid)
-            r = f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message="a"))
-            check(shown(r) == 1, "O5b the compaction's Stop sends back with the reprint", r["out"][:120])
-            f.asst(sid, tokens=20000, text=reply)
-            k = len(f.log())
-            r = f.run(f.ev("Stop", sid, stop_hook_active=True, last_assistant_message=reply))
-            ln = [l for l in f.log()[k:] if "payload-shape" not in l]
-            check('"block"' not in r["out"] and any("level={} ".format(level) in l and "rule={} ".format(rule) in l for l in ln),
-                  "O5b the reply after a compaction's Stop send-back is read back: {} at {}".format(rule, level), [l[40:200] for l in ln])
+        check(n == 0 and r1["out"] == "" and r2["out"] == "", "O5 a compaction then a stop with no tool: the Stop prints and blocks nothing", (r1["out"][:100], r2["out"][:100]))
+        check(cg(f, "st", "claim_off") is not None, "O5 and the claim is kept for the next tool call", f.cache("st"))
+        m = shown(f.post("st")) + shown(f.post("st"))
+        check(m == 1, "O5 the next tool call carries the compaction's injection once", m)
 
         # O6: a delegate's compaction then the supervisor's stop: nothing owed, nothing lost
         f.inject("ds", ctx_of(f.bind("ds", g1, tokens=150000)))
         f.asst("ds", tokens=151000, text="{} and {}".format(B1, B2))
-        f.run(f.ev("Stop", "ds", stop_hook_active=False, last_assistant_message="ok"))   # the bind's own reprint, judged
-        k = len(f.log())
         n = deleg("ds")
         f.asst("ds", tokens=152000, text="an answer")
         r = f.run(f.ev("Stop", "ds", stop_hook_active=False, last_assistant_message="an answer"))
         check(n + shown(r) == 0 and '"block"' not in r["out"], "O6 a delegate's compaction then a stop: no reprint, no send-back", r["out"][:150])
         check(cg(f, "ds", "c_last") == 150000, "O6 and c_last is unchanged", f.cache("ds"))  # no PostToolUse ran, so only a reset moves it
-        check(not any("allow-no-reprint-in-transcript" in l for l in f.log()[k:]), "O6 and no reprint is owed, so none is let through unread",
-              [l[40:200] for l in f.log()[k:] if "payload-shape" not in l])
 
         # O7: a second own compaction before the first is confirmed
         f.bind("tw", g1, tokens=150000)
@@ -528,13 +510,13 @@ def main():
         k = len(f.log())
         os.chmod(f.tpath("ur"), 0)
         try:
-            r = f.run(f.ev("Stop", "ur", stop_hook_active=False, last_assistant_message="a"))
+            r = f.run(f.ev("PostToolUse", "ur", tool_name="Read", tool_input={"file_path": "/x"}))
         finally:
             os.chmod(f.tpath("ur"), 0o600)
         ln = [l for l in f.log()[k:] if "payload-shape" not in l]
         check(cg(f, "ur", "claim_off") is not None, "O12 an unreadable own transcript keeps the claim", f.cache("ur"))
-        check(any("level=WARNING " in l and "rule=claim-kept-transcript-unreadable " in l and str(f.tpath("ur")) in l and "Permission" in l for l in ln),
-              "O12 logged at WARNING with the path and the error", [l[40:220] for l in ln])
+        check(any("level=ERROR " in l and "rule=fault " in l and str(f.tpath("ur")) in l and "Permission" in l for l in ln),
+              "O12 logged at ERROR with the path and the error", [l[40:220] for l in ln])
         n = shown(f.post("ur")) + shown(f.post("ur"))
         check(n == 1, "O12 the next own event that reads the transcript reprints once", n)
         # O13: the boundary is written before SessionStart runs
@@ -588,123 +570,122 @@ def main():
         n += shown(f.post("ub")) + shown(f.post("ub"))
         check(goals_of(ctx_of(r)) == [g1] and n == 0, "O10 an unbind then a later bind: the old compaction owes nothing", n)
 
-    # ---------------------------------------------------------------- an owed reprint the transcript never held is never let through silently
-    with fx() as d:
-        f = Fx(d)
-        g1 = f.goal("one")
-        f.bind("lt", g1, tokens=150000)
-        f.run(f.ev("SessionStart", "lt", source="compact"))        # the reprint is owed; the transcript never receives it
-        f.asst("lt", tokens=20000, text="a reply")
-        r = f.run(f.ev("Stop", "lt", stop_hook_active=False, last_assistant_message="a reply"))
-        ln = [l for l in f.log() if "rule=allow-no-reprint-in-transcript" in l]
-        check(r["out"] == "", "the stop is let through (the send-back-once rule is unchanged)", r["out"][:100])
-        check(len(ln) == 1 and "level=WARNING" in ln[0] and "route=" in ln[0] and "owed_from=" in ln[0] and "transcript_path=" in ln[0],
-              "an owed reprint the transcript never held is logged at WARNING with the route and the transcript", ln)
-
-    # ---------------------------------------------------------------- owed (the Stop hook)
-    def owed_fixture(f, sid, g, reply, injected=True, last=None):
-        f.human(sid, "please do the thing")
-        r = f.call(sid, "focus.py bind {}".format(g), tokens=20000)
-        if injected:
-            f.inject(sid, ctx_of(r))
-        if reply is not None:
-            f.asst(sid, tokens=21000, text=reply)
-        return f.run(f.ev("Stop", sid, stop_hook_active=False, last_assistant_message=last if last is not None else (reply or "")))
-
+    # ---------------------------------------------------------------- injection only (owner, 2026-11-29: never print the foundation again)
     two = ((QUOTE1, "docs/src.md:2"), (QUOTE2, "docs/src.md:2"))
-    with fx() as d:
-        f = Fx(d)
-        g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o1", g, "Here is the goal. {}\n\n{} -- decisions follow.".format(B1, B2))
-        check(r["out"] == "", "a turn with an injection and every quote in the reply: allowed", r["out"][:200])
-    with fx() as d:
-        f = Fx(d)
-        g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o2", g, "Here: {}   (wrapped\n  badly) ...".format(B1.replace(" ", "  ")))
-        out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and fof(g) in out.get("reason", ""),
-              "a reply missing one quote is blocked once, the reason naming the quote and the goal", r["out"][:300])
-        check(QUOTE1[:20] not in out.get("reason", ""), "the reason does not name a quote that is present (whitespace differences are normalised)")
-        r2 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="still no"))
-        check(r2["out"] == "" and any("level=ERROR" in l and "stop" in l for l in f.log()), "the same with stop_hook_active: allowed, and an ERROR line is logged", f.log()[-2:])
-        f.asst("o2", text="Fixed: {} and {}".format(B1, B2))
-        r3 = f.run(f.ev("Stop", "o2", stop_hook_active=True, last_assistant_message="Fixed"))
-        check(r3["out"] == "", "after the continuation carries the quotes, the Stop is allowed")
-    with fx() as d:
-        f = Fx(d)
-        g = f.goal("one", quotes=two)
-        r = owed_fixture(f, "o3", g, "short", last="{} and {}".format(B1, B2))
-        check(r["out"] == "", "the quotes in last_assistant_message count even when the transcript lags")
-    with fx() as d:
-        f = Fx(d)
-        g = f.goal("one", quotes=two)
-        f.bind("o4", g, tokens=10000)
-        f.human("o4", "a later question")
-        f.asst("o4", tokens=11000, text="plain answer")
-        r = f.run(f.ev("Stop", "o4", stop_hook_active=False, last_assistant_message="plain answer"))
-        check(r["out"] == "", "a turn with no injection is allowed (the injection of an earlier turn is not owed now)")
-        f.asst("o5", tokens=1000, text="hello")
-        r = f.run(f.ev("Stop", "o5", stop_hook_active=False, last_assistant_message="hello"))
-        check(r["out"] == "" and cg(f, "o5") == [], "an unbound session's Stop is allowed")
 
-    # deleting the cache mid-turn loses nothing: the rebuild re-derives owed_from from the transcript (supervisor ruling)
+    def skill_file(f, name, body):
+        p = f.repo / ".claude" / "skills" / name / "SKILL.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\nname: {}\n---\n{}\n".format(name, body))
+        return p
+
+    def invoke(f, sid, name, tokens):
+        """the Skill tool call as the transcript records it (the usage is the context at that call)"""
+        f.n += 1
+        msg = {"role": "assistant", "model": "m", "content": [{"type": "tool_use", "id": "sk{}".format(f.n), "name": "Skill", "input": {"skill": name}}],
+               "usage": {"input_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": tokens - 3}}
+        f.append(sid, {"type": "assistant", "isSidechain": False, "cwd": str(f.repo), "message": msg})
+
     with fx() as d:
         f = Fx(d)
         g = f.goal("one", quotes=two)
-        f.human("cl", "please do the thing")
-        f.inject("cl", ctx_of(f.bind("cl", g, tokens=20000)))
-        f.asst("cl", tokens=21000, text="a reply with only " + B1)
-        f.drop("cl")
-        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="a reply with only " + B1))
-        out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", ""),
-              "cache deleted mid-turn after a reprint: the Stop still blocks once, naming the missing quote", (r["out"][:200], f.cache("cl")))
-        f.drop("cl")
-        r = f.run(f.ev("Stop", "cl", stop_hook_active=True, last_assistant_message="still no"))
-        check(r["out"] == "" and any("owed-after-block-allowed" in l for l in f.log()), "and with stop_hook_active it is allowed and logged ERROR", f.log()[-2:])
-        f.human("cl", "a new question")
-        f.asst("cl", tokens=22000, text="plain answer")
-        f.drop("cl")
-        r = f.run(f.ev("Stop", "cl", stop_hook_active=False, last_assistant_message="plain answer"))
-        check(r["out"] == "", "a reprint before the owner's last message is not owed after a rebuild", r["out"][:200])
-        f.human("cm", "ask")
-        f.inject("cm", ctx_of(f.bind("cm", g, tokens=20000)))
-        f.asst("cm", tokens=21000, text="{} and {}".format(B1, B2))
-        f.drop("cm")
-        r = f.run(f.ev("Stop", "cm", stop_hook_active=False, last_assistant_message="done"))
-        check(r["out"] == "" and cg(f, "cm", "owed_from") is None, "a reprint already answered is not owed after a rebuild", f.cache("cm"))
+        r = f.bind("in1", g, tokens=20000)
+        t = ctx_of(r)
+        check(QUOTE1 in t and QUOTE2 in t and "FOCUS-BEGIN" in t, "the injection carries the focus", t[:200])
+        check("do NOT print" in t, "the injection carries a do-not-print line", t[:300])
+        check(not any(w in t.lower() for w in ("put each", "in your next reply", "link line", "stop hook", "verbatim in your")), "and no instruction to print it in the reply", t[:400])
+        check("Link line" not in t and "[{}]".format(fof(g)) not in t, "and no link line to end a reply with")
+        # the Stop is never sent back for the focus, whatever the reply holds
+        f.human("in1", "go")
+        f.inject("in1", t)                               # the injection is in the transcript, as the harness records it
+        f.asst("in1", tokens=21000, text="a reply that carries none of the focus")
+        quiet = True
+        for hook_active in (False, True):
+            r = f.run(f.ev("Stop", "in1", stop_hook_active=hook_active, last_assistant_message="a reply that carries none of the focus"))
+            quiet = quiet and r["out"] == ""
+        f.drop("in1")
+        r = f.run(f.ev("Stop", "in1", stop_hook_active=False, last_assistant_message="again nothing"))
+        quiet = quiet and r["out"] == ""
+        check(quiet, "the Stop never blocks for a missing focus block (reply without it, with stop_hook_active, after a cache rebuild)", r["out"][:200])
+        check(not any("block-once" in l or "owed" in l for l in f.log()), "and the log holds no read-back line", [l[40:160] for l in f.log() if "owed" in l or "block" in l])
+        # the log keeps one line per injection: the event, the bytes, the skills
+        ln = [l for l in f.log() if "event=inject " in l and "session=in1 " in l]
+        check(len(ln) == 1 and "reason=" in ln[0] and 'bytes="{}"'.format(len(t.encode())) in ln[0] and "skills=- " in ln[0] and "pointers=- " in ln[0] and "bound this session" in ln[0],
+              "the log line of an injection names the event, the bytes, the skills and the pointers", ln)
 
-    # REVIEW.md finding 5: a manual /compact's reprint lands before the owner's next prompt; it is still read back.
-    # The line order is copied from a real compacted transcript (types and order only, no content).
+    # R(e): the invoked skills that are stale
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        for n in ("alpha", "beta", "gamma"):
+            skill_file(f, n, "{}-BODY".format(n.upper()))
+        invoke(f, "re", "beta", 19999)                   # 80,001 behind the event at 100,000: stale
+        f.bind("re", g, tokens=20000)
+        invoke(f, "re", "alpha", 20000)                  # exactly 80,000 behind: not more than, so held
+        f.asst("re", tokens=99000)
+        check(ctx_of(f.post("re")) == "", "no event before +80k")
+        f.asst("re", tokens=100000)
+        t = ctx_of(f.post("re"))
+        check(goals_of(t) == [g] and "BETA-BODY" in t and "ALPHA-BODY" not in t and "GAMMA-BODY" not in t,
+              "R(e) holds an invoked skill exactly when it is more than 80,000 tokens back (80,001 in, 80,000 out, never invoked out)", t[-300:])
+        check("do NOT print" in t, "the cadence injection carries the do-not-print line too")
+        ln = [l for l in f.log() if "event=inject " in l and "session=re " in l]
+        check(len(ln) == 2 and 'skills="beta"' in ln[1] and "pointers=- " in ln[1] and 'bytes="{}"'.format(len(t.encode())) in ln[1] and "context +80k" in ln[1],
+              "the log line names the event, the bytes and the skills refreshed", ln)
+        f.asst("re", tokens=180000)
+        t = ctx_of(f.post("re"))
+        check(goals_of(t) == [g] and "BETA-BODY" not in t and "ALPHA-BODY" in t, "the next event: beta was refreshed 80,000 ago (held), alpha is now stale", t[-300:])
+        f.asst("re", tokens=260000)
+        t = ctx_of(f.post("re"))
+        check("BETA-BODY" in t and "ALPHA-BODY" not in t, "a refreshed skill is stale again 80,001 tokens after its refresh", t[-300:])
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        for n in ("gamma", "delta"):
+            skill_file(f, n, "{}-BODY".format(n.upper()))
+        f.bind("rc", g, tokens=150000)
+        invoke(f, "rc", "gamma", 150500)
+        f.run(f.ev("SessionStart", "rc", source="compact"))
+        f.append("rc", {"type": "system", "subtype": "compact_boundary"})
+        invoke(f, "rc", "delta", 21000)                  # loaded after the compaction
+        f.asst("rc", tokens=22000)
+        t = ctx_of(f.post("rc"))
+        check("after a compaction" in t and "GAMMA-BODY" in t and "DELTA-BODY" not in t,
+              "after a compaction R(e) holds the skill loaded before it and not the one loaded after", t[-300:])
+    # over the limit: pointer lines
+    with fx() as d:
+        f = Fx(d)
+        g = f.goal("one", quotes=two)
+        big = skill_file(f, "huge", "H" * 12000)
+        skill_file(f, "small", "SMALL-BODY")
+        invoke(f, "ov", "huge", 100)
+        invoke(f, "ov", "small", 100)
+        invoke(f, "ov", "plugin:other", 100)
+        f.bind("ov", g, tokens=10000)
+        f.asst("ov", tokens=90000)
+        t = ctx_of(f.post("ov"))
+        check(len(t) <= 9800, "the injection stays under the 9,800-character limit", len(t))
+        check("re-read the huge skill: {}".format(big) in t and "HHHH" not in t, "a skill that does not fit gets one pointer line with its path, not its body", t[-400:])
+        check("SMALL-BODY" in t, "a skill that fits is still injected whole", t[-700:])
+        check("re-read the plugin:other skill: " in t, "a skill with no file here gets a pointer line too", t[-300:])
+        ln = [l for l in f.log() if "event=inject " in l and "session=ov " in l]
+        check(ln and 'skills="small"' in ln[-1] and 'pointers="huge,plugin:other"' in ln[-1], "the log line names the skills and the pointers apart", ln[-1:])
+    # a manual /compact's reprint
     with fx() as d:
         f = Fx(d)
         g = f.goal("one", quotes=two)
         f.human("mc", "first")
         f.bind("mc", g, tokens=150000)
         f.asst("mc", tokens=151000, text="{} and {}".format(B1, B2))
-        f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="ok"))
-        r = f.run(f.ev("SessionStart", "mc", source="compact"))
+        f.run(f.ev("SessionStart", "mc", source="compact"))
         f.append("mc", {"type": "system", "subtype": "compact_boundary"},
-                 {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "summary"}},
-                 {"type": "user", "isMeta": True, "message": {"role": "user", "content": "<local-command-caveat>c</local-command-caveat>"}},
-                 {"type": "user", "message": {"role": "user", "content": "<command-name>/compact</command-name>"}},
-                 {"type": "user", "message": {"role": "user", "content": "<local-command-stdout>s</local-command-stdout>"}})
+                 {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "summary"}})
         f.human("mc", "next question after the compaction")
         f.asst("mc", tokens=20000, text="an answer without the goal")
         r = f.run(f.ev("Stop", "mc", stop_hook_active=False, last_assistant_message="an answer without the goal"))
-        out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and fof(g) in out.get("reason", ""), "a manual /compact is confirmed by its own boundary at the next Stop, which sends back once with the reprint", r["out"][:200])
-
-    # REVIEW.md finding 6: the read-back asks for the quotes as reprinted, not as the goal file reads at Stop time
-    with fx() as d:
-        f = Fx(d)
-        g = f.goal("one")
-        f.human("ed", "go")
-        f.inject("ed", ctx_of(f.bind("ed", g, tokens=20000)))
-        f.goal("one", quotes=two)                        # the goal gains a quote after the reprint
-        f.asst("ed", tokens=21000, text="The goal: " + B1)
-        r = f.run(f.ev("Stop", "ed", stop_hook_active=False, last_assistant_message="The goal: " + B1))
-        check(r["out"] == "", "a quote added to the goal file after the reprint is not demanded at Stop", r["out"][:200])
+        check(r["out"] == "", "a manual /compact's Stop is not sent back", r["out"][:200])
+        t = ctx_of(f.post("mc"))
+        check(goals_of(t) == [g] and "after a compaction" in t, "its injection comes with the next tool call", t[:200])
 
     # ---------------------------------------------------------------- checker
     with fx() as d:
@@ -856,11 +837,7 @@ def main():
         f.asst("pr2", tokens=21000, text="goal: " + B1)
         r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: " + B1))
         out = json.loads(r["out"]) if r["out"] else {}
-        check(out.get("decision") == "block" and QUOTE2[:30] in out.get("reason", "") and QUOTE1[:20] not in out.get("reason", ""),
-              "the read-back over a paragraph names the missing fragment", r["out"][:200])
-        f.asst("pr2", tokens=22000, text="goal: {} and {}".format(B1, B2))
-        r = f.run(f.ev("Stop", "pr2", stop_hook_active=False, last_assistant_message="goal: {} and {}".format(B1, B2)))
-        check(r["out"] == "", "with every fragment in the reply the Stop is allowed (the full list is not owed)", r["out"][:200])
+        check(r["out"] == "", "a reply missing a fragment of a paragraph focus is not sent back", r["out"][:200])
 
     # ---------------------------------------------------------------- queued owner messages (typed during a running turn)
     with fx() as d:
@@ -995,7 +972,7 @@ def main():
         check(any("no-context-tokens" in l for l in f.log()), "a bound tool call with no context size in the transcript is logged", f.log()[-2:])
         f.run(f.ev("Stop", "lg", stop_hook_active=False, last_assistant_message="x"))
         f.run(f.ev("Stop", "lg", stop_hook_active=False, last_assistant_message="x"))
-        check(any("event=stop" in l and "allow" in l for l in f.log()), "a bound session's Stop that allows is logged with its rule", f.log()[-2:])
+        check(not any("event=stop" in l for l in f.log()), "a bound session's Stop decides nothing, so it logs no decision", [l[40:160] for l in f.log() if "event=stop" in l])
         f.asst("lg", tokens=10000)
         f.post("lg")
         os.remove(fof(g))
@@ -1046,8 +1023,8 @@ def main():
         ctx = ctx_of(r)
         check(paths_in(ctx) == [fp] and FB1 in ctx and FB2 in ctx and QUOTE1 not in ctx and "our notes" not in ctx,
               "bind with a FOCUS.md beside the goal reprints the focus in place of the goal", ctx[:300])
-        check("focus" in ctx.split("FOCUS-BEGIN")[0].lower() and "the goal is reprinted" not in ctx and ctx.rstrip().endswith("[{}]({})".format(fp, fp)),
-              "the instruction text says focus and ends with FOCUS.md's path as the link line", ctx[:200])
+        check("focus" in ctx.split("FOCUS-BEGIN")[0].lower() and "the goal is reprinted" not in ctx and "FOCUS-END" in ctx.rstrip().splitlines()[-1],
+              "the instruction text says focus, and the injection ends with the focus block itself (no link line to print)", ctx[:200])
         out = f.cli("focus.py bind {}".format(g))
         check("focus: {}".format(fp) in out.splitlines() and out.splitlines()[:2] == ["focus: bind 1", "bound: {}".format(g)], "bind prints a `focus: <path>` line after the bound lines", out)
         check(any("event=bind" in l and "source=" in l and "FOCUS.md" in l for l in f.log()), "the bind's log line names source=FOCUS.md", f.log()[-3:])
@@ -1076,26 +1053,6 @@ def main():
         check(paths_in(ctx_of(r)) == [fp] and "Do far less at once" in ctx_of(r), "an edited focus is reprinted at the next tool call", r["out"][:200])
         f.asst("fe", tokens=13000)
         check(ctx_of(f.post("fe")) == "", "and not again until it is edited again")
-    # read-back
-    with fx() as d:
-        f = Fx(d)
-        g, fp = fgoal(f, "fc")
-        f.human("fr", "go")
-        r = f.bind("fr", g, tokens=10000)
-        f.inject("fr", ctx_of(r))
-        f.asst("fr", tokens=11000, text='focus: "{}" (transcript ab12cd34 line 3, 2026-11-13)'.format(FB2))
-        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message='focus: "{}" (transcript ab12cd34 line 3, 2026-11-13)'.format(FB2)))
-        check('"block"' in r["out"] and FB1[:30] in r["out"] and "focus" in r["out"].lower(), "a reply missing a focus bullet is sent back once, naming it", r["out"][:300])
-        full = 'the focus:\n- "{}"   (transcript ab12cd34 line 3,\n 2026-11-13)\n- "{}" (transcript ab12cd34 line 1, 2026-11-12)'.format(FB2, FB1)
-        r = f.run(f.ev("Stop", "fr", stop_hook_active=False, last_assistant_message=full))
-        check(r["out"] == "", "a reply with every bullet, whitespace differing, is let through", r["out"][:200])
-        f.human("fr2", "go")
-        r = f.bind("fr2", g, tokens=10000)
-        f.inject("fr2", ctx_of(r))
-        r = f.run(f.ev("Stop", "fr2", stop_hook_active=False, last_assistant_message="{}\n{}".format(FB1, FB2)))
-        check('"block"' in r["out"], "a bullet quoted without its source group is a miss", r["out"][:200])
-        r = f.run(f.ev("Stop", "fr2", stop_hook_active=True, last_assistant_message="still nothing"))
-        check(r["out"] == "" and any("owed-after-block-allowed" in l and "level=ERROR" in l for l in f.log()), "after the send-back the miss is an ERROR in the log and the stop passes", f.log()[-2:])
     # check
     with fx() as d:
         f = Fx(d)
@@ -1399,7 +1356,7 @@ def main():
             r = f.run(f.ev("Stop", "sp60", stop_hook_active=False, last_assistant_message="a reply without the quote"))
             times["bound Stop (60 MB one turn)"].append(r["ms"])
             blocked += '"block"' in r["out"]
-        check(blocked == 10, "the 60 MB turn's Stop still blocks the missing quote each time", "blocked={}".format(blocked))
+        check(blocked == 0, "the 60 MB turn's Stop never blocks", "blocked={}".format(blocked))
         for k, v in times.items():
             v = sorted(v)
             mean, p90, mx = statistics.mean(v), v[int(len(v) * 0.9) - 1], v[-1]

@@ -1,18 +1,18 @@
 ---
 name: focus
-description: Read when the owner says "load focus" or "/focus", or a kickoff says "Load the focus skill on <path>" (a GOAL.md) — to write, check and bind a thread's FOCUS.md (the owner's own words, newest direction first) so it is reprinted in your reply every 80k tokens of context and after each compaction, per session, and read back by a Stop hook; also before editing any GOAL.md or FOCUS.md.
+description: Read when the owner says "load focus" or "/focus", or a kickoff says "Load the focus skill on <path>" (a GOAL.md) — to write, check and bind a thread's FOCUS.md (the owner's own words, newest direction first) so it is injected into your context (never your reply) at the bind, every 80k tokens of context and after each compaction, per session, with the skills that need refreshing; also before editing any GOAL.md or FOCUS.md.
 ---
 
-# Focus: the owner's focus, reprinted per session
+# Focus: the owner's focus, injected per session
 
 Two files, two subjects, in a thread's folder (owner 2026-11-27, rulings recorded below):
 
 - **The goal (`GOAL.md`) is the full plan.** The owner's words with their sources, the checks, the working notes. The auditor reads it;
-  it is never reprinted.
+  it is never injected.
 - **The focus (`FOCUS.md`) is the concentration.** The owner's own words, selected and ordered, newest direction first (`## Foundation`,
-  then `## Support`). `hooks/focus.py` (installed as `~/.claude/focus.py`) reprints it, and only it, to the model and makes the model put it in
-  its reply, where the owner reads it. A hook's `systemMessage` does not show in the VS Code panel (measured 2026-11-12), so the reply
-  is the one surface.
+  then `## Support`). `hooks/focus.py` (installed as `~/.claude/focus.py`) injects it, and only it, into the model's context. The owner does not
+  want it in the reply (2026-11-29: only the focus is pushed to the front, plus any skill that needs refreshing), so the model keeps it
+  in view and does not print it.
 
 A supervisor under load drifts off the owner's direction; the focus is what keeps it from dropping the ball. A goal with no FOCUS.md cannot be
 bound: `bind` refuses, binding nothing, and says how to write one.
@@ -60,8 +60,8 @@ Status: drafted by the supervisor ... (or: approved <date>)
   supervisor's reading of the slip by meaning, never textfix's; `check` lists rulings apart from corrections in its `ok:` line and refuses a ruling that
   the bullet's match does not use (stale). A ruling covers only its own pair. `focus.py quote --ruling "from=>to"` (from = the owner's own words) writes
   the rulings it needed into the source group it prints and refuses a text its own `check` would refuse, so its output passes `check` by construction.
-- The reprint must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it.
-- **Keeping it current.** Each reprint carries a status line, never a block: `FOCUS-STATUS: N owner message(s) since line L ...`, the owner messages
+- The injection must stay under 9,800 characters: the platform moves a longer `additionalContext` to a file. `check` enforces it for the focus; the skills share what is left (below).
+- **Keeping it current.** Each injection carries a status line, never a block: `FOCUS-STATUS: N owner message(s) since line L ...`, the owner messages
   of this session's transcript after the newest line the focus cites from it (every message `focus.py owner` extracts counts; there is no length
   cutoff). Not every message is strategic, so read it as a prompt to ask whether the focus still holds the owner's latest direction.
 - An old-format FOCUS.md (a restated paraphrase with no `Status:` line and no quoted bullets) fails `check`, is named as that format, and blocks the bind.
@@ -81,7 +81,7 @@ Status: drafted by the supervisor ... (or: approved <date>)
 
 ## Checks
 
-<names the auditor's card: briefs/AUDITOR.md; goal-gate reads this section, the reprint leaves it out>
+<names the auditor's card: briefs/AUDITOR.md; goal-gate reads this section, the injection leaves it out>
 
 ## Working notes
 
@@ -91,9 +91,9 @@ Status: drafted by the supervisor ... (or: approved <date>)
 - `## The owner's words` is ONE paragraph of fragments, each `"<verbatim>" (<source>, <date>)`, separated by spaces, or (older form, still valid)
   a list of `- "<verbatim>" (<source>, <date>)` bullets. Never both: a mixed section is refused, and so is any paragraph text outside a fragment
   (the refusal names it).
-- The paragraph is for the drift points: the few words the model must have in front of it every 80k tokens. The optional
-  `## The owner's words, in full` (after the words, before Checks; bullet form only) is the auditor's reference: `check` verifies it, the reprint
-  leaves it out, and the Stop hook does not ask for it.
+- The paragraph is for the drift points: the few words the model must have in view every 80k tokens. The optional
+  `## The owner's words, in full` (after the words, before Checks; bullet form only) is the auditor's reference: `check` verifies it, the injection
+  leaves it out.
 - A source group's date is verified: for a transcript source it must be the local day of the cited line's timestamp (a path source is not date-checked).
 - A source is `<repo-relative path>:<line>` (or `:<a>-<b>`) or `transcript <session-id prefix> line <N>` (or `lines <a>-<b>`); never an absolute path.
 - A quote is the owner's words with spelling and grammar corrected (a typo is never recorded; an ambiguity is asked about). `check` accepts a fragment found
@@ -102,7 +102,7 @@ Status: drafted by the supervisor ... (or: approved <date>)
   It refuses a changed negation or number, a content word replaced by a different word, and words not in the source, naming the fragment.
   `...` inside a quote skips text between two fragments.
 - Take quotes from the raw message, never from a summary, a recap or a supervisor's paraphrase.
-- The goal is never reprinted. `check GOAL.md` also checks the FOCUS.md beside it.
+- The goal is never injected. `check GOAL.md` also checks the FOCUS.md beside it.
 
 ## Procedure
 
@@ -117,35 +117,37 @@ Status: drafted by the supervisor ... (or: approved <date>)
    line, a wrong date, a missing source, a misordered or misnamed section and prose outside the grammar, naming the fragment and source. Fix the
    file, never the check.
 4. The goal (`GOAL.md`) is the full plan: the owner's words with their sources and dates, the checks and the working notes, in the grammar below.
-   Select its words by the same rule (the owner's own, taken from the raw message). It is not reprinted.
+   Select its words by the same rule (the owner's own, taken from the raw message). It is not injected.
 5. `~/.claude/focus.py bind <path to GOAL.md>`. It refuses a path that is not an existing GOAL.md, a goal with no FOCUS.md beside it, and a FOCUS.md
    that fails `check` (an old-format one is named as such); otherwise it prints `focus: bind <N>`, one `bound: <absolute path>` line per goal and
-   one `focus: <FOCUS.md path>` line each. The hook reads those lines from the call's output and reprints at once, so the binding is what the
+   one `focus: <FOCUS.md path>` line each. The hook reads those lines from the call's output and injects at once, so the binding is what the
    CLI resolved (a `cd`, a relative path and a refusal included). `focus.py unbind` prints `focus: unbound` and ends it. Binding is
    explicit: reading a GOAL.md or FOCUS.md binds nothing.
-   It also refuses, binding nothing, when the focuses named together reprint over 9,800 characters; `check` bounds one alone.
+   It also refuses, binding nothing, when the focuses named together inject over 9,800 characters; `check` bounds one alone.
 
 ## What happens after the bind
 
-- **Reprint.** On the bind, after each of this session's own compactions, and each time the context has grown 80,000 tokens since the last
-  reprint, the hook sends the model the FOCUS.md with one instruction: put it verbatim in this turn's reply, before your decisions, ending
-  with the FOCUS.md's absolute path as a link, and a `FOCUS-STATUS:` line saying how many owner messages came after the newest line the focus cites. Do exactly that. The goal is never sent.
+- **Injection.** On the bind, after each of this session's own compactions, and each time the context has grown 80,000 tokens since the last
+  injection, the hook puts into the model's context: the FOCUS.md; a `FOCUS-STATUS:` line saying how many owner messages came after the newest
+  line the focus cites; one line saying to keep it in view and not print it; and the skills that need refreshing. Do not print the focus,
+  quote it or copy it into a reply. Nothing sends a reply back for it: the Stop hook does nothing. The goal is never sent.
+- **Skills that need refreshing.** A skill the session invoked (a Skill tool call in its transcript) is stale when its last load lies before
+  the session's last compaction or more than 80,000 tokens back (a refresh by this hook counts as a load). Each stale skill's body
+  (`SKILL.md`, found in the repo's `.claude/skills` then the user's) is injected while the whole stays under 9,800 characters; a skill
+  that does not fit, or has no file there, gets one line instead: `re-read the <name> skill: <path>`.
 - **After a compaction.** SessionStart(compact) also runs when a delegate compacts, under the supervisor's session id, so it only records a
-  claim. The reprint arrives at this session's next tool call (as context) or, if no tool runs first, at the next stop (sent back once with
-  the reprint), and only when the session's own transcript holds a compaction boundary after the claim. A delegate's compaction reprints
-  nothing and leaves the 80k cadence counting from the supervisor's own last reprint. A bind or unbind as the next event settles the claim.
-- **Read-back.** When you stop, the Stop hook checks that every fragment (or bullet quote) of each reprint since the last Stop is in your reply after it (the quotes
-  as reprinted, not as the file reads now). If not, it sends you back once, naming the missing quote. Put the block in and stop again. A
-  second failure is logged as ERROR and let through.
+  claim. The injection arrives at this session's next tool call, and only when the session's own transcript holds a compaction boundary after
+  the claim (a Stop settles nothing, so a claim with no tool since waits for the next tool call). A delegate's compaction injects
+  nothing and leaves the 80k cadence counting from the supervisor's own last injection. A bind or unbind as the next event settles the claim.
 - **Isolation.** The binding belongs to the session. Two sessions on two goals each see only their own; two on one goal both see it.
 - **Truth and cache.** The binding is what the CLI reported in the newest successful `focus.py bind|unbind` Bash call in the session's
   transcript, so it survives a compaction and a resume. The cache `${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session>` can be deleted at any time and is rebuilt.
   A cache whose `claude` process is gone (pid missing or its start time changed) is pruned at the next SessionStart; the GOAL.md and FOCUS.md never are.
-- **Log.** `${XDG_STATE_HOME:-~/.local/state}/aur/focus.log`: one line per bind, reprint, block, prune and fault, with the values compared.
+- **Log.** `${XDG_STATE_HOME:-~/.local/state}/aur/focus.log`: one line per bind, injection, prune and fault, with the values compared; an `inject` line names the reason, the bytes, the skills refreshed and the pointer lines.
 
 ## Handoff line
 
-When a session ends with a thread that has a GOAL.md and its FOCUS.md, its kickoff starts: `Load the focus skill on <absolute path of GOAL.md>.` (the skill binds the GOAL.md; the reprint is the FOCUS.md beside it).
+When a session ends with a thread that has a GOAL.md and its FOCUS.md, its kickoff starts: `Load the focus skill on <absolute path of GOAL.md>.` (the skill binds the GOAL.md; the injection is the FOCUS.md beside it).
 
 ## Gate
 
