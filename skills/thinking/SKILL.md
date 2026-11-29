@@ -129,6 +129,10 @@ start, the two missing variables are visible before any run.
   low, so the score separates weakly" broke; precision at an operating
   point is set by the prior (how rare the positives are), the separation
   by the ranking (AUC), and they were 1.6 % and 0.83.
+- **A projection is read from the measurement, never from what recent work
+  touched.** Paid for 2026-11-29: five naming briefs in a row led to a
+  prediction that naming held at least 40 % of open rows; the census gave
+  3.3 %, with framing at 56 %.
 - **Compare like with like.** Two runs that keep different populations
   differ by the population as well as the change; pair on the same items
   before reading a difference.
