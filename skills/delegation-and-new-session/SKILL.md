@@ -201,6 +201,15 @@ patches and recent briefs, flagging any no thread accounts for as an orphan. Pau
 2026-10-06): a brief once had a delegate build a harness relaunch the owner
 had already ruled out, and the ruling sat in a commit nobody searched.
 
+**Every brief states its scope and its prediction** (owner 2026-11-29): the result,
+the time and the cost. A delegate whose result misses its prediction answers why
+with the `thinking` skill before it goes on, and reports the answer. Three missed
+predictions on one line of work (its thread, counted across every worker, so a
+fresh brief never resets it) pause the work and put it to the owner. Every
+delegate, at every level, states why a cheaper model would not do. Paid for
+2026-11-28: briefs with no prediction ran 45 workers at the context ceiling for
+4.2 M tokens per closed row, against 0.4 M for a contained brief.
+
 **Every run brief states its cost and the run's hard stop** (owner 2026-10-15, after
 425 CPU-minutes went unbudgeted): expected **CPU-hours** (threads × wall,
 never wall alone), the stop that ends a pathological run (the job's stop: it ends the job, never
