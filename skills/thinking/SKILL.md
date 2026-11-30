@@ -47,7 +47,19 @@ idea/model is good then you fix it, you don't throw it out" (2026-10-13).
   notation.
 - **Every assumption is a symbol or a constraint.** A variable the design
   fixes silently ("the thumbnail is letterboxed") is exactly where the
-  math goes wrong while every test stays green.
+  math goes wrong while every test stays green. Each symbol's value is
+  cited: a file and line read this session, or a measurement naming its
+  tree and time. Otherwise it is written as unknown, and the prediction
+  carries it as a range. Paid for 2026-11-29: a naming share projected
+  from recent briefs was 40 %; the census gave 3.3 %.
+- **A change names its readers, and a prediction uses every term.** For
+  each symbol a change alters or removes (a precondition included), list
+  what reads it (code, gates, tests, products, other predictions), found
+  by search, before the run. Each is a term of the prediction, as is every
+  term the outcome needs, the unchanged ones measured: a row closes only
+  when all its stages meet, and a time is the sum of its costs. Paid for
+  2026-11-30: a commit rule removed "a tree holds its derived files"; three
+  landings were refused by readers no one had listed.
 - **Each side is proved on its own evidence, never inferred from the
   other's failure.** The math against the goal: derive that the model,
   computed exactly, meets the goal over every value the world can supply
@@ -97,14 +109,28 @@ start, the two missing variables are visible before any run.
    re-measure), what could go wrong. Verdict per node: holds, corrected,
    unproven, refuted. A refuted node rewinds the chain to it; the
    conclusion is never patched.
-5. **Propose with expectations**: the prediction, the chain node it rests
-   on, and what each outcome will mean.
+5. **Propose with expectations**: the prediction, its measure (the
+   quantity and the code that computes it), the chain node it rests on,
+   and what each outcome will mean.
 6. **Experiment to inform**, not only to pass or fail: collect what would
    explain a miss as well as what would confirm a hit.
 7. **On a miss**: write "expected X because Y; got Z; the premise Y broke
-   because …", fix the premise, go back to 1. The model is repaired at the
-   broken premise, never discarded for it. First say which side broke,
-   the math or the implementation, and the evidence that clears the other.
+   because …". Say which side broke, the math or the implementation, and
+   the evidence that clears the other. Then, before any other action:
+   - **Repair** the model at Y (never discard it) and re-derive the
+     prediction from it. Never adjust the number.
+   - **Carry** Y: search the progress record, the brief and the plan for
+     every prediction and step that rests on Y, and re-derive or strike
+     each one.
+   - **Fix the class**: name the class of Y and repair it where every
+     member is decided (the rule, the table or the code), not the case in
+     hand. If the class broke before on this thread, that is the lever
+     smell: stop fitting forms.
+   - **Reconcile**: hand the repaired model to the focus skill's
+     divergence ladder (the brief, then the plan). If it does not
+     reconcile, stop there.
+
+   Then go back to 1.
 
 ## The checks — each paid for once
 
@@ -129,10 +155,6 @@ start, the two missing variables are visible before any run.
   low, so the score separates weakly" broke; precision at an operating
   point is set by the prior (how rare the positives are), the separation
   by the ranking (AUC), and they were 1.6 % and 0.83.
-- **A projection is read from the measurement, never from what recent work
-  touched.** Paid for 2026-11-29: five naming briefs in a row led to a
-  prediction that naming held at least 40 % of open rows; the census gave
-  3.3 %, with framing at 56 %.
 - **Compare like with like.** Two runs that keep different populations
   differ by the population as well as the change; pair on the same items
   before reading a difference.
