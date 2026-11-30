@@ -22,6 +22,8 @@ bound: `bind` refuses, binding nothing, and says how to write one.
 - "You're right in concept, but you should be printing the focus NOT the goal every 80k... and the focus should always be updated to reflect my latest strategic guidance with a tight reaggregation (non-redundant) of prior guidance. Goal is complete. Focus keeps you from dropping the ball" (transcript a4bd2af5 line 15882, 2026-11-27)
 - "The hook is wrong then. The hook is focus, and focus is the concentration not the full plan (goal). The focus (and goal) should be derived as closely as possible to my words in every case with careful semantic consolidation rather than rewriting. Generally my most recent guidance concentrates on areas of priority and drift so typically newer is the foundation and older is support. If AUR needs updating then you can create a delegate to propose a refinement" (transcript a4bd2af5 line 16833, 2026-11-27)
 - "go with A" (transcript a4bd2af5 line 17120, 2026-11-27)
+- "If, after examining for a self evident resolution of the divergence the answer that reconciles with the focus and plan are NOT tracking then you automatically audit on against the local part of the plan, and if that doesn't work you audit against the big picture plan. You never continue against a plan that isn't reconciling, but you do fix the divergence by understanding why it isn't reconciling." (transcript f5ae3270-330e-40a6-a4e9-fbc692a4f8fe line 61600, 2026-11-30)
+- "Consider the nature of the thinking and focus skills. Thinking mathematically predicts, models, recursively explores why and provides resolution with a testable prediction in turn. Focus says check your context/progress and asks if the current actions are tracking to plan (which in turn involves thinking and other skills)." (transcript f5ae3270-330e-40a6-a4e9-fbc692a4f8fe line 61655, 2026-11-30; ruling: term=>in turn)
 
 ## FOCUS.md grammar
 
@@ -129,7 +131,7 @@ Status: drafted by the supervisor ... (or: approved <date>)
 
 - **Injection.** On the bind, after each of this session's own compactions, and each time the context has grown 80,000 tokens since the last
   injection, the hook puts into the model's context: the FOCUS.md; a `FOCUS-STATUS:` line saying how many owner messages came after the newest
-  line the focus cites; one line saying to keep it in view and not print it; and the skills that need refreshing. Do not print the focus,
+  line the focus cites; up to three short lines: keep it in view and do not print it, and the divergence ladder (below); and the skills that need refreshing. Do not print the focus,
   quote it or copy it into a reply. Nothing sends a reply back for it: the Stop hook does nothing. The goal is never sent.
 - **Skills that need refreshing.** A skill the session invoked (a Skill tool call in its transcript) is stale when its last load lies before
   the session's last compaction or more than 80,000 tokens back (a refresh by this hook counts as a load). Each stale skill's body
@@ -144,6 +146,22 @@ Status: drafted by the supervisor ... (or: approved <date>)
   transcript, so it survives a compaction and a resume. The cache `${XDG_STATE_HOME:-~/.local/state}/aur/focus/<session>` can be deleted at any time and is rebuilt.
   A cache whose `claude` process is gone (pid missing or its start time changed) is pruned at the next SessionStart; the GOAL.md and FOCUS.md never are.
 - **Log.** `${XDG_STATE_HOME:-~/.local/state}/aur/focus.log`: one line per bind, injection, prune and fault, with the values compared; an `inject` line names the reason, the bytes, the skills refreshed and the pointer lines.
+
+## Tracking to plan: the divergence ladder
+
+The focus skill checks context and progress and asks whether the current actions track the plan. The thinking skill is what it calls to
+understand a divergence: it models the work in symbols, predicts, asks why recursively, and resolves with a new testable prediction.
+
+On a divergence, a missed prediction included, climb in this order:
+
+1. Look for a self-evident resolution that reconciles with the focus and the plan.
+2. If there is none, audit against the local part of the plan (the active brief).
+3. If that does not reconcile, audit against the overall plan (the GOAL.md).
+
+Never continue against a plan that does not reconcile. Fix the divergence by understanding why (the thinking skill), then go on.
+
+A pause to ask the owner, such as the three-miss rule, comes only after this ladder has run. It carries the chain and each audit's result,
+never a choice whose only legitimate answer is already known.
 
 ## Handoff line
 

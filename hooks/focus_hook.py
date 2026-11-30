@@ -697,7 +697,10 @@ def focus_status(sid, tp, focus_texts):
 
 
 NO_PRINT = ("Keep what follows in view while you work. It is context for you, not text for the reply: do NOT print it, "
-            "quote it or copy it into your reply (owner, 2026-11-29: never print the foundation again).")
+            "quote it or copy it into your reply (owner, 2026-11-29: never print the foundation again).\n"
+            "Check whether your current actions track the plan. On a divergence: look for a self-evident resolution, else audit against the brief, "
+            "then audit against the plan.\n"
+            "Never continue against a plan that does not reconcile; fix it by understanding why (the thinking skill).")
 
 
 def skill_loads(tp):

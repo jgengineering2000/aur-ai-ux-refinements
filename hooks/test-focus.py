@@ -593,6 +593,8 @@ def main():
         t = ctx_of(r)
         check(QUOTE1 in t and QUOTE2 in t and "FOCUS-BEGIN" in t, "the injection carries the focus", t[:200])
         check("do NOT print" in t, "the injection carries a do-not-print line", t[:300])
+        check(all(w in t for w in ("track the plan", "self-evident", "audit against the brief", "audit against the plan", "Never continue against a plan", "thinking skill")),
+              "the injection carries the divergence ladder", t[:900])
         check(not any(w in t.lower() for w in ("put each", "in your next reply", "link line", "stop hook", "verbatim in your")), "and no instruction to print it in the reply", t[:400])
         check("Link line" not in t and "[{}]".format(fof(g)) not in t, "and no link line to end a reply with")
         # the Stop is never sent back for the focus, whatever the reply holds
