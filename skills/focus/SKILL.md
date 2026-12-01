@@ -157,7 +157,7 @@ Status: drafted by the supervisor ... (or: approved <date>)
   The Stop only RECORDS a pending status (`status_pending` in the cache) and prints nothing; the next UserPromptSubmit or tool call injects it, rule `settled`.
   Why not inject at the Stop: the hooks reference, "Stop decision control", says `hookSpecificOutput.additionalContext` on Stop is "Non-error feedback for Claude.
   The conversation continues so Claude can act on it", the same as `decision: "block"`, which would make the model continue on its own. The Stop input documents
-  `background_tasks` as letting hooks "distinguish 'session is done' from 'session is paused waiting for background work'"; a Stop without that field records nothing.
+  `background_tasks` as letting hooks "distinguish 'session is done' from 'session is paused waiting for background work'"; a Stop without that field records nothing. A settled Stop within 10 minutes of the last status (any rule) records nothing, so a burst of short turns yields one status.
 - **Skills that need refreshing.** A skill the session invoked (a Skill tool call in its transcript) is stale when its last load lies before
   the session's last compaction or more than 80,000 tokens back (a refresh by this hook counts as a load). Each stale skill's body
   (`SKILL.md`, found in the repo's `.claude/skills` then the user's) is injected while the whole stays under 9,800 characters; a skill

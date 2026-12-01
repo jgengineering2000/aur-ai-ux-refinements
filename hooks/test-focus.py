@@ -408,6 +408,14 @@ def main():
         with_status_section(f, g)
         f.bind("sz", g, tokens=100000)
         base = len(status_lines(f))
+        def age(sid, secs):
+            c_ = f.cache(sid)
+            c_["status_t"] = time.time() - secs
+            (f.state / "aur" / "focus" / sid).write_text(json.dumps(c_))
+        age("sz", 300)
+        f.run(f.ev("Stop", "sz", stop_hook_active=False, background_tasks=[], session_crons=[]))
+        check(not (f.cache("sz") or {}).get("status_pending"), "a settled Stop within 10 minutes of the last status records nothing", f.cache("sz"))
+        age("sz", 601)
         r = f.run(f.ev("Stop", "sz", stop_hook_active=False, background_tasks=[], session_crons=[]))
         check(r["out"] == "" and "block" not in r["out"], "a settled Stop sends nothing back (it never makes the model continue)", r["out"][:200])
         check(len(status_lines(f)) == base and (f.cache("sz") or {}).get("status_pending"), "a settled Stop with no running agents records a pending status and runs nothing yet", f.cache("sz"))
@@ -417,6 +425,7 @@ def main():
         check(not (f.cache("sz") or {}).get("status_pending") and ctx_of(f.run(f.ev("UserPromptSubmit", "sz", prompt="again"))) == "",
               "the pending status is spent by that injection and the timer restarts")
         check(any("settled" in l for l in status_lines(f)), "the settled run is logged with its rule", status_lines(f))
+        age("sz", 601)
         f.run(f.ev("Stop", "sz", stop_hook_active=False, background_tasks=[], session_crons=[]))
         out = ctx_of(f.post("sz"))
         check("GEN-SETTLED" in out, "a pending status is also injected at the next tool call", out[:200])

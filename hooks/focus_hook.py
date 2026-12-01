@@ -49,6 +49,7 @@ LOG_CAP_BYTES = 8 * 1024 * 1024
 STATUS_CMD = "STATUS.cmd"           # beside a goal: one command line, run from the repository root, its output injected with the focus and every STATUS_EVERY seconds
 STATUS_EVERY = 1800                 # owner 2026-12-01: a generated status on a timer, so the purpose of the work is never forgotten
 STATUS_TIMEOUT = 20
+SETTLED_MIN = 600                  # owner 2026-12-01: a settled status within 10 minutes of the last status is not recorded (it fired twice in one minute)
 TAIL_BYTES = 1 << 20
 MARK = "FOCUS REPRINT"
 BIND_HEAD = "focus: bind "
@@ -1589,6 +1590,10 @@ def cmd_stop(d):
             log("INFO", sid, "stop", "not-settled", agents=",".join(str(x) for x in running), route="a background agent is still running: nothing recorded")
             return
         if not any(os.path.isfile(os.path.join(os.path.dirname(g), STATUS_CMD)) for g in c["goals"]):
+            return
+        since = time.time() - (c.get("status_t") or 0)
+        if since < SETTLED_MIN:
+            log("INFO", sid, "stop", "settled-too-soon", since_s=int(since), min_s=SETTLED_MIN, route="the last status is under {} min old: nothing recorded".format(SETTLED_MIN // 60))
             return
         c["status_pending"] = time.time()
         save_cache(sid, c)
