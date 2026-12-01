@@ -56,8 +56,20 @@ def dirty(repo):
     return paths
 
 
+def git_dir(repo):
+    """The git dir of the checkout at REPO, as git resolves it: `.git` itself in a
+    checkout, the directory a linked worktree's `.git` file names (its own index,
+    so its own scope). None when REPO is not the top of a working tree."""
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel", "--absolute-git-dir"],
+                       capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    if r.returncode or len(lines) != 2 or Path(lines[0]).resolve() != Path(repo).resolve():
+        return None
+    return Path(lines[1])
+
+
 def marker(repo):
-    return Path(repo) / ".git" / "aur-scope.json"
+    return git_dir(repo) / "aur-scope.json"
 
 
 def load(repo):
@@ -169,8 +181,8 @@ def main():
     a = ap.parse_args()
 
     repo = Path(a.repo).expanduser().resolve()
-    if not (repo / ".git").is_dir():
-        print(f"git-scope: not a git repo: {repo}", file=sys.stderr)
+    if git_dir(repo) is None:
+        print(f"git-scope: not a git repo: {repo} (git rev-parse names no working tree whose top is here)", file=sys.stderr)
         return 2
 
     if a.cmd == "begin":
@@ -187,7 +199,7 @@ def main():
             return 2
         path = a.file
         if path == "-":
-            tmp = repo / ".git" / "aur-scope-msg.txt"
+            tmp = git_dir(repo) / "aur-scope-msg.txt"
             tmp.write_text(sys.stdin.read())
             path = str(tmp)
         return cmd_commit(repo, path, a.no_verify)
