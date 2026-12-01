@@ -36,6 +36,10 @@ Status: drafted by the supervisor ... (or: approved <date>)
 
 - "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
 
+## Status
+
+- "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
+
 ## Foundation
 
 - "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
@@ -47,7 +51,9 @@ Status: drafted by the supervisor ... (or: approved <date>)
 
 - Method holds the owner's statements of how the work is done; it is never trimmed for newer direction, and a bullet leaves it only when the owner
   replaces the method.
-- An optional `## Method`, then `## Foundation`, then `## Support`, each newest first. The newest direction is the foundation, older direction is support. `check` enforces
+- Status is the owner's short description of what the generated status reports; it is optional, pinned like Method (never trimmed for newer
+  direction, exempt from the newest-first rule against Foundation and Support), and its bullets run newest first.
+- An optional `## Method`, an optional `## Status`, then `## Foundation`, then `## Support`, each newest first. The newest direction is the foundation, older direction is support. `check` enforces
   the section names and order, the date order inside each section (a transcript line by its timestamp; a path source by its date) and that
   Foundation's newest source is not older than Support's newest. It cannot tell whether a bullet is strategic or whether the selection is the owner's
   intent; the owner approves it (the `Status:` word is the supervisor's claim).
@@ -140,9 +146,18 @@ Status: drafted by the supervisor ... (or: approved <date>)
   line the focus cites; up to three short lines: keep it in view and do not print it, and the divergence ladder (below); and the skills that need refreshing. Do not print the focus,
   quote it or copy it into a reply. Nothing sends a reply back for it: the Stop hook does nothing. The goal is never sent.
 - **A generated status on a timer.** A goal folder may hold `STATUS.cmd`, one command line run (no shell) from the repository root. The hook
-  runs it and injects its output with each injection above, and alone at the next tool call once 30 minutes have passed since the last status
+  runs it and injects its output with each injection above, and alone at the next tool call or prompt once 30 minutes have passed since the last status
   injection. A non-zero exit, a timeout (20 s) or an unrunnable command injects one line naming the command and why, never nothing; output that
   does not fit the 9,800-character budget becomes a pointer line. Every run is a `status` line in focus.log (reason, bytes, ms).
+- **Where the status output goes.** When the FOCUS.md has a `## Status` section, the STATUS.cmd output is spliced in right after that section, under a line
+  `STATUS-OUTPUT (generated <time>):`, wherever the focus is injected; without the section the behavior is the one above. The 9,800-character budget covers both.
+- **The timer.** 30 minutes after the last status, at the next tool call or the next prompt (UserPromptSubmit), whichever comes first, so an idle main thread
+  gets its status at the next prompt. The run's rule in focus.log is `timer`.
+- **The settled trigger.** The main thread has settled when its Stop event (never a subagent's) arrives with no agent in the Stop input's `background_tasks`.
+  The Stop only RECORDS a pending status (`status_pending` in the cache) and prints nothing; the next UserPromptSubmit or tool call injects it, rule `settled`.
+  Why not inject at the Stop: the hooks reference, "Stop decision control", says `hookSpecificOutput.additionalContext` on Stop is "Non-error feedback for Claude.
+  The conversation continues so Claude can act on it", the same as `decision: "block"`, which would make the model continue on its own. The Stop input documents
+  `background_tasks` as letting hooks "distinguish 'session is done' from 'session is paused waiting for background work'"; a Stop without that field records nothing.
 - **Skills that need refreshing.** A skill the session invoked (a Skill tool call in its transcript) is stale when its last load lies before
   the session's last compaction or more than 80,000 tokens back (a refresh by this hook counts as a load). Each stale skill's body
   (`SKILL.md`, found in the repo's `.claude/skills` then the user's) is injected while the whole stays under 9,800 characters; a skill
