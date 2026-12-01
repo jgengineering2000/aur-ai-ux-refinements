@@ -46,6 +46,9 @@ PASTED = BULLET = FRAG = SRC_PATH = SRC_TR = None
 DELTA = 80000                      # tokens between reprints (owner, 2026-11-12: "80k token increments")
 MAX_INJECT = 9800                  # the platform moves an additionalContext over 10,000 characters to a file
 LOG_CAP_BYTES = 8 * 1024 * 1024
+STATUS_CMD = "STATUS.cmd"           # beside a goal: one command line, run from the repository root, its output injected with the focus and every STATUS_EVERY seconds
+STATUS_EVERY = 1800                 # owner 2026-12-01: a generated status on a timer, so the purpose of the work is never forgotten
+STATUS_TIMEOUT = 20
 TAIL_BYTES = 1 << 20
 MARK = "FOCUS REPRINT"
 BIND_HEAD = "focus: bind "
@@ -787,6 +790,58 @@ def skill_parts(names, room, cwd, sid=None):
     return parts, injected, pointers
 
 
+def status_text(goals, reason, sid, cwd, room):
+    """The generated status of each goal that has a STATUS.cmd beside it: the command's output, or ONE line naming the command and why
+    there is no output (non-zero exit with its stderr tail, timeout, cannot run); never nothing. Output longer than `room` characters is
+    replaced by a pointer line. Every run is logged with the reason, the bytes and the time. "" when no goal has a STATUS.cmd."""
+    import shlex                                        # lazy: the hook's start-up is bounded, and most calls have no STATUS.cmd
+    import subprocess
+    parts = []
+    try:
+        limit = float(os.environ.get("FOCUS_STATUS_TIMEOUT") or STATUS_TIMEOUT)
+    except ValueError:
+        limit = STATUS_TIMEOUT
+    for g in goals:
+        sc = os.path.join(os.path.dirname(g), STATUS_CMD)
+        if not os.path.isfile(sc):
+            continue
+        try:
+            with open(sc) as fh:
+                cmd = next((l.strip() for l in fh if l.strip()), "")
+        except OSError as e:
+            cmd = ""
+            err = "cannot read {}: {}".format(sc, e)
+        root = repo_root(os.path.dirname(g)) or cwd or os.getcwd()
+        t0, rc, out, err = time.time(), None, "", None
+        try:
+            argv = shlex.split(cmd)
+            if not argv:
+                raise ValueError("{} holds no command".format(sc))
+            r = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", timeout=limit, stdin=subprocess.DEVNULL)
+            rc, out = r.returncode, r.stdout
+            if rc != 0:
+                err = "exit {}: {}".format(rc, " ".join(r.stderr.strip().splitlines()[-3:])[-300:])
+        except subprocess.TimeoutExpired:
+            err = "timed out after {:g} s".format(limit)
+        except (OSError, ValueError) as e:
+            err = "could not run: {}".format(e)
+        ms = int((time.time() - t0) * 1000)
+        if err:
+            text = "STATUS ({}): `{}` {}".format(reason, cmd, err)
+            how = "failure-line"
+            log("ERROR", sid, "status", reason, command=cmd, root=root, rc=rc, err=err, bytes=len(out.encode()), ms=ms, route="one line naming the command and why, injected in place of the output")
+        else:
+            text = "STATUS ({}; `{}`):\n{}".format(reason, cmd, out.strip("\n"))
+            how = "output"
+            if len(text) > room:
+                text = "STATUS ({}): `{}` printed {} characters, over the {} left in the injection budget; run it from {} to read it".format(reason, cmd, len(text), max(room, 0), root)
+                how = "pointer-line"
+            log("INFO", sid, "status", reason, command=cmd, root=root, rc=rc, bytes=len(out.encode()), ms=ms, injected=how)
+        room -= len(text) + 2
+        parts.append(text)
+    return "\n\n".join(parts)
+
+
 def reprint_text(goals, reason, sid=None, seen=None, tp=None, ctx=None, sk=None, info=None, cwd=None):
     """What goes into the model's context: the FOCUS.md of each goal, a do-not-print line, the FOCUS-STATUS line, and R(e) (the stale
     skills, in `sk`'s terms, bodies while they fit under MAX_INJECT, else pointer lines). seen, when given, is filled with
@@ -814,6 +869,11 @@ def reprint_text(goals, reason, sid=None, seen=None, tp=None, ctx=None, sk=None,
         parts.append(status)
     for path, body in entries:
         parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END".format(PATH_KEY, path, len(body.encode()), body))
+    st = status_text(goals, reason, sid, cwd, MAX_INJECT - len("\n\n".join(parts)) - 2) if sid else ""     # the CLI (no session) prints no status: the hook injects it once
+    if st:
+        parts.append(st)
+        if info is not None:
+            info["status"] = True
     injected, pointers = [], []
     if tp and sk is not None and os.path.isfile(tp):
         names = stale_skills(tp, ctx, sk)
@@ -1335,7 +1395,20 @@ def cmd_post_tool_use(d):
     def rp(goals, reason):
         nonlocal why
         why = reason
-        return reprint_text(goals, reason, sid, c["fh"], tp, ctx=ctx, sk=c.setdefault("sk", {}), info=info, cwd=d.get("cwd"))
+        out_ = reprint_text(goals, reason, sid, c["fh"], tp, ctx=ctx, sk=c.setdefault("sk", {}), info=info, cwd=d.get("cwd"))
+        if info.get("status"):
+            c["status_t"] = time.time()
+        return out_
+
+    def tick():
+        """no reprint is due: the status alone, when STATUS_EVERY seconds have passed since the last status injection (none yet counts as due)"""
+        nonlocal why
+        if time.time() - (c.get("status_t") or 0) < STATUS_EVERY:
+            return None
+        why = "status timer"
+        st = status_text(c["goals"], "timer: {} min since the last status".format(STATUS_EVERY // 60), sid, d.get("cwd"), MAX_INJECT)
+        c["status_t"] = time.time()
+        return st or None
     with Lock(sid):
         c = load_cache(sid) or {"pid": None, "tau": None, "goals": [], "c_last": None}
         if binding is not None:
@@ -1373,7 +1446,9 @@ def cmd_post_tool_use(d):
             last = c.get("c_last")
             if ctx is None:
                 log("INFO", sid, "cadence", "no-context-tokens-in-transcript", transcript=tp, c_last=last)
-                return
+                out = tick()
+                if not out:
+                    return
             if last is None:
                 c["c_last"] = ctx
                 log("INFO", sid, "seed", "c_last-was-unknown", context=ctx)
@@ -1385,8 +1460,11 @@ def cmd_post_tool_use(d):
             elif ctx < last:
                 log("INFO", sid, "reseed", "context-shrank-without-compaction", context=ctx, c_last=last)
                 c["c_last"] = ctx
+                out = tick()
             else:
-                return
+                out = tick()
+                if not out:
+                    return
         else:
             return
         save_cache(sid, c)

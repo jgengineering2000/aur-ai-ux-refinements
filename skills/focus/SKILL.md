@@ -139,6 +139,10 @@ Status: drafted by the supervisor ... (or: approved <date>)
   injection, the hook puts into the model's context: the FOCUS.md; a `FOCUS-STATUS:` line saying how many owner messages came after the newest
   line the focus cites; up to three short lines: keep it in view and do not print it, and the divergence ladder (below); and the skills that need refreshing. Do not print the focus,
   quote it or copy it into a reply. Nothing sends a reply back for it: the Stop hook does nothing. The goal is never sent.
+- **A generated status on a timer.** A goal folder may hold `STATUS.cmd`, one command line run (no shell) from the repository root. The hook
+  runs it and injects its output with each injection above, and alone at the next tool call once 30 minutes have passed since the last status
+  injection. A non-zero exit, a timeout (20 s) or an unrunnable command injects one line naming the command and why, never nothing; output that
+  does not fit the 9,800-character budget becomes a pointer line. Every run is a `status` line in focus.log (reason, bytes, ms).
 - **Skills that need refreshing.** A skill the session invoked (a Skill tool call in its transcript) is stale when its last load lies before
   the session's last compaction or more than 80,000 tokens back (a refresh by this hook counts as a load). Each stale skill's body
   (`SKILL.md`, found in the repo's `.claude/skills` then the user's) is injected while the whole stays under 9,800 characters; a skill

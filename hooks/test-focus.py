@@ -337,6 +337,54 @@ def main():
         ln = [l for l in f.log() if "event=hook-event" in l and 'hook_event_name="Stop"' in l]
         check(len(ln) == 1 and "agent_id" in ln[0], "an event that carries agent_id is logged with that key, then ignored", ln)
 
+    # ---------------------------------------------------------------- status on a timer (a goal folder's STATUS.cmd)
+    def status_case(cmd, name):
+        d_ = tempfile.TemporaryDirectory()
+        fxs = Fx(Path(d_.name))
+        g = fxs.goal(name)
+        (Path(g).parent / "STATUS.cmd").write_text(cmd + "\n")
+        return d_, fxs, g
+
+    def status_lines(fxs):
+        return [l for l in fxs.log() if "event=status" in l]
+
+    d_, f, g = status_case("echo STATUSLINE-A", "st1")
+    with d_:
+        r = f.bind("ss", g, tokens=100000)
+        check("STATUSLINE-A" in ctx_of(r) and "FOCUS-BEGIN" in ctx_of(r), "the bind's reprint carries the goal folder's STATUS.cmd output", ctx_of(r)[:200])
+        ln = status_lines(f)
+        check(len(ln) == 1 and "rule=bound this session" in ln[0] and "bytes=" in ln[0] and "ms=" in ln[0], "every status run goes to focus.log with the reason, the bytes and the time", ln)
+        check(ctx_of(f.post("ss")) == "", "a call soon after the status: nothing")
+        c = f.cache("ss")
+        c["status_t"] = time.time() - 1799 + 60
+        (f.state / "aur" / "focus" / "ss").write_text(json.dumps(c))
+        check(ctx_of(f.post("ss")) == "", "29 minutes after the last status: nothing")
+        c["status_t"] = time.time() - 1801
+        (f.state / "aur" / "focus" / "ss").write_text(json.dumps(c))
+        out = ctx_of(f.post("ss"))
+        check("STATUSLINE-A" in out and "FOCUS-BEGIN" not in out, "30 minutes after the last status: the status alone, at the next tool call", out[:200])
+        check(ctx_of(f.post("ss")) == "", "and then nothing until 30 minutes pass again")
+        check(len(status_lines(f)) == 2 and any("timer" in l for l in status_lines(f)), "the timer run is logged with its reason", status_lines(f))
+    d_, f, g = status_case("sh -c 'echo oops 1>&2; exit 3'", "st2")
+    with d_:
+        out = ctx_of(f.bind("sf", g, tokens=100000))
+        lines = [l for l in out.splitlines() if "STATUS" in l and "exit 3" in l]
+        check(len(lines) == 1 and "oops" in lines[0] and "echo oops" in lines[0], "a non-zero exit injects one line naming the command, the exit and the stderr tail", out[:300])
+    d_, f, g = status_case("sleep 30", "st3")
+    with d_:
+        os.environ["FOCUS_STATUS_TIMEOUT"] = "1"
+        try:
+            out = ctx_of(f.bind("sg", g, tokens=100000))
+        finally:
+            os.environ.pop("FOCUS_STATUS_TIMEOUT", None)
+        check(any("STATUS" in l and "timed out" in l and "sleep 30" in l for l in out.splitlines()), "a timeout injects one line naming the command", out[:300])
+    d_, f, g = status_case("python3 -c \"print('x' * 12000)\"", "st4")
+    with d_:
+        out = ctx_of(f.bind("sh", g, tokens=100000))
+        check(len(out) <= 9800 and "STATUS" in out and "x" * 100 not in out and "FOCUS-BEGIN" in out, "output over the budget injects a pointer line, not the output", (len(out), out[-300:]))
+        ln = status_lines(f)
+        check(len(ln) == 1 and 'bytes="12001"' in ln[0], "the log records the bytes of the run", ln)
+
     # ---------------------------------------------------------------- cadence
     with fx() as d:
         f = Fx(d)
