@@ -925,7 +925,10 @@ position that had something to say and did not say it.
   what I should see there I probably won't look at it. I avoid reviewing
   things when I'm going to have to dig round."* A file mentioned only inside
   a table, a status row or a paragraph, or named by a relative path, a bare
-  filename or a section number, has not been put up for review. The full
+  filename or a section number, has not been put up for review. **Every
+  mention of a document in a reply carries its full path too** (owner
+  2026-12-01), wherever it appears, even when nothing is being put up for
+  review. The full
   path is chat content only; tracked text keeps the ceiling's relative paths.
 - **What changed** — any turn that changed something says so from the user's
   side, by default in one line: **Before → After**. Expand to the full
