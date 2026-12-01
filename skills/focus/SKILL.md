@@ -32,6 +32,10 @@ bound: `bind` refuses, binding nothing, and says how to write one.
 
 Status: drafted by the supervisor ... (or: approved <date>)
 
+## Method
+
+- "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
+
 ## Foundation
 
 - "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
@@ -41,7 +45,9 @@ Status: drafted by the supervisor ... (or: approved <date>)
 - "<the owner's words, corrected>" (<source>, <YYYY-MM-DD>)
 ```
 
-- Exactly `## Foundation`, then `## Support`, each newest first. The newest direction is the foundation, older direction is support. `check` enforces
+- Method holds the owner's statements of how the work is done; it is never trimmed for newer direction, and a bullet leaves it only when the owner
+  replaces the method.
+- An optional `## Method`, then `## Foundation`, then `## Support`, each newest first. The newest direction is the foundation, older direction is support. `check` enforces
   the section names and order, the date order inside each section (a transcript line by its timestamp; a path source by its date) and that
   Foundation's newest source is not older than Support's newest. It cannot tell whether a bullet is strategic or whether the selection is the owner's
   intent; the owner approves it (the `Status:` word is the supervisor's claim).

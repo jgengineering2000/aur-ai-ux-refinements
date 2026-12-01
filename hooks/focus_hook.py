@@ -58,7 +58,7 @@ HELP = """usage: focus.py                      (hook mode: one hook JSON object 
        focus.py show [SESSION]        list the caches (session, process, liveness, goals)
        focus.py owner SESSION         print the text the owner typed in that session, with transcript line numbers
        focus.py check GOAL.md         verify the grammar, that every quote is verbatim in its source and every date is the source's local day; also a FOCUS.md beside it
-       focus.py check FOCUS.md        the same for a focus (quoted bullets), Foundation then Support, each newest first
+       focus.py check FOCUS.md        the same for a focus (quoted bullets), Method (optional), Foundation, Support, each newest first
        focus.py quote SESSION LINE [--sentences A-B[,C]] [--from WORDS] [--ruling "from=>to"]...
                                       print the owner's words of that line as a corrected FOCUS.md bullet (textfix, in memory; nothing is written); the
                                       rulings it needed go into the source group as `; ruling: from=>to` (check accepts a locked change only so)
@@ -968,7 +968,7 @@ def date_problem(src, stated, stamps):
     return None
 
 
-FOCUS_SECTIONS = ("## Foundation", "## Support")
+FOCUS_SECTIONS = ("## Method", "## Foundation", "## Support")   # Method is optional and pinned: exempt from the Foundation/Support date rule
 FOCUS_BULLET = None
 
 
@@ -1012,7 +1012,7 @@ def check_focus(path):
 
 def check_focus_full(path):
     """(problems, corrections): the grammar, every quote verbatim in its source (the goal's correction rule), every transcript source an
-    owner message with the date of its local day, Foundation then Support each newest first, the size"""
+    owner message with the date of its local day, an optional Method, Foundation, Support each newest first (Method exempt from the Foundation/Support date rule), the size"""
     fixes = []
     try:
         with open(path, encoding="utf-8") as fh:
@@ -1046,10 +1046,10 @@ def check_focus_full(path):
     sec_heads = [h for h in heads[1:] if h.startswith("## ")]
     for h in sec_heads:
         if h not in FOCUS_SECTIONS:
-            probs.append("section `{}` is not Foundation or Support (the focus has exactly `## Foundation`, then `## Support`)".format(h))
+            probs.append("section `{}` is not Method, Foundation or Support (the focus has an optional `## Method`, then `## Foundation`, then `## Support`)".format(h))
     known = [h for h in sec_heads if h in FOCUS_SECTIONS]
     if known != [h for h in FOCUS_SECTIONS if h in known]:
-        probs.append("section order: `## Foundation` comes first, then `## Support`")
+        probs.append("section order: an optional `## Method` comes first, then `## Foundation`, then `## Support`")
     if not sec_heads:
         probs.append("no `## ` section")
     if not bullets and not bad:
@@ -1097,7 +1097,7 @@ def check_focus_full(path):
         for x, y in zip(ts, ts[1:]):
             if older(x, y):
                 probs.append("`{}` is not newest first: {} is older than the {} after it".format(h, x[2], y[2]))
-    f_, s_ = times.get(FOCUS_SECTIONS[0]), times.get(FOCUS_SECTIONS[1])
+    f_, s_ = times.get("## Foundation"), times.get("## Support")
     if f_ and s_:
         nf = max(f_, key=lambda x: (x[0], x[1] is not None and x[1].timestamp() or 0))
         ns = max(s_, key=lambda x: (x[0], x[1] is not None and x[1].timestamp() or 0))

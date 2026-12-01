@@ -1214,6 +1214,16 @@ def main():
         g, fp = nfocus(f, "o5", secs=[("Now", [nbul(NB, 3, "2026-03-07")])])
         r = nchk(f, fp)
         check(r["rc"] == 1 and "Foundation" in r["err"], "A: a section other than Foundation and Support is refused", r)
+        g, fp = nfocus(f, "m1", secs=[("Method", [nbul(NA, 1, "2026-03-04")]), ("Foundation", [nbul(NB, 3, "2026-03-07")]),
+                                      ("Support", [nbul(NA, 1, "2026-03-04")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 0, "A: a Method older than Foundation and Support, placed first, passes", r)
+        g, fp = nfocus(f, "m2", secs=[("Foundation", [nbul(NB, 3, "2026-03-07")]), ("Method", [nbul(NA, 1, "2026-03-04")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Method" in r["err"] and "order" in r["err"], "A: a Method after Foundation is refused", r)
+        g, fp = nfocus(f, "m3", secs=[("Method", [nbul(NA, 1, "2026-03-04"), nbul(NB, 3, "2026-03-07")]), ("Foundation", [nbul(NB, 3, "2026-03-07")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "newest first" in r["err"] and "Method" in r["err"], "A: Method bullets not newest first are refused", r)
     # 4. keeping the focus current: a status line, never a block
     with fx() as d:
         f = Fx(d)
