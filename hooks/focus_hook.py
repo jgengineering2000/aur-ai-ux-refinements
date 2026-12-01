@@ -61,7 +61,7 @@ HELP = """usage: focus.py                      (hook mode: one hook JSON object 
        focus.py show [SESSION]        list the caches (session, process, liveness, goals)
        focus.py owner SESSION         print the text the owner typed in that session, with transcript line numbers
        focus.py check GOAL.md         verify the grammar, that every quote is verbatim in its source and every date is the source's local day; also a FOCUS.md beside it
-       focus.py check FOCUS.md        the same for a focus (quoted bullets), Method (optional), Foundation, Support, each newest first
+       focus.py check FOCUS.md        the same for a focus (quoted bullets), Method (optional), Status (optional), Foundation, Support, each newest first
        focus.py quote SESSION LINE [--sentences A-B[,C]] [--from WORDS] [--ruling "from=>to"]...
                                       print the owner's words of that line as a corrected FOCUS.md bullet (textfix, in memory; nothing is written); the
                                       rulings it needed go into the source group as `; ruling: from=>to` (check accepts a locked change only so)
@@ -99,11 +99,11 @@ def raw_field(raw, name):
 
 
 def unbound_event(raw):
-    """True when the hook event needs nothing: from an agent, or a PostToolUse/Stop of a session whose cache says unbound
+    """True when the hook event needs nothing: from an agent, or a PostToolUse/Stop/UserPromptSubmit of a session whose cache says unbound
     and that cannot be a bind (the payload never mentions focus.py). Reads the cache once; imports nothing."""
     if b'"agent_id"' in raw:
         return True
-    if b"focus.py" in raw or raw_field(raw, b"hook_event_name") not in ("PostToolUse", "Stop"):
+    if b"focus.py" in raw or raw_field(raw, b"hook_event_name") not in ("PostToolUse", "Stop", "UserPromptSubmit"):
         return False
     sid = raw_field(raw, b"session_id")
     if not sid or not all(c.isalnum() or c in "-_" for c in sid):
@@ -790,56 +790,86 @@ def skill_parts(names, room, cwd, sid=None):
     return parts, injected, pointers
 
 
-def status_text(goals, reason, sid, cwd, room):
-    """The generated status of each goal that has a STATUS.cmd beside it: the command's output, or ONE line naming the command and why
-    there is no output (non-zero exit with its stderr tail, timeout, cannot run); never nothing. Output longer than `room` characters is
-    replaced by a pointer line. Every run is logged with the reason, the bytes and the time. "" when no goal has a STATUS.cmd."""
+def status_one(g, reason, sid, cwd, room, spliced=False):
+    """The generated status of one goal with a STATUS.cmd beside it: the command's output, or ONE line naming the command and why there
+    is no output (non-zero exit with its stderr tail, timeout, cannot run); never nothing. Output longer than `room` characters is
+    replaced by a pointer line. spliced: the text goes inside the focus, under `STATUS-OUTPUT (generated <time>):`, after its
+    `## Status` section. Every run is logged with the reason (its rule: timer or settled), the bytes and the time. None when no STATUS.cmd."""
     import shlex                                        # lazy: the hook's start-up is bounded, and most calls have no STATUS.cmd
     import subprocess
-    parts = []
     try:
         limit = float(os.environ.get("FOCUS_STATUS_TIMEOUT") or STATUS_TIMEOUT)
     except ValueError:
         limit = STATUS_TIMEOUT
+    sc = os.path.join(os.path.dirname(g), STATUS_CMD)
+    if not os.path.isfile(sc):
+        return None
+    try:
+        with open(sc) as fh:
+            cmd = next((l.strip() for l in fh if l.strip()), "")
+    except OSError as e:
+        cmd = ""
+        err = "cannot read {}: {}".format(sc, e)
+    root = repo_root(os.path.dirname(g)) or cwd or os.getcwd()
+    t0, rc, out, err = time.time(), None, "", None
+    try:
+        argv = shlex.split(cmd)
+        if not argv:
+            raise ValueError("{} holds no command".format(sc))
+        r = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", timeout=limit, stdin=subprocess.DEVNULL)
+        rc, out = r.returncode, r.stdout
+        if rc != 0:
+            err = "exit {}: {}".format(rc, " ".join(r.stderr.strip().splitlines()[-3:])[-300:])
+    except subprocess.TimeoutExpired:
+        err = "timed out after {:g} s".format(limit)
+    except (OSError, ValueError) as e:
+        err = "could not run: {}".format(e)
+    ms = int((time.time() - t0) * 1000)
+    head = "STATUS-OUTPUT (generated {}):\n".format(time.strftime("%Y-%m-%d %H:%M:%S")) if spliced else ""
+    if err:
+        text = head + "STATUS ({}): `{}` {}".format(reason, cmd, err)
+        log("ERROR", sid, "status", reason, command=cmd, root=root, rc=rc, err=err, bytes=len(out.encode()), ms=ms, spliced=spliced, route="one line naming the command and why, injected in place of the output")
+        return text
+    text = head + ("{}".format(out.strip("\n")) if spliced else "STATUS ({}; `{}`):\n{}".format(reason, cmd, out.strip("\n")))
+    how = "output"
+    if len(text) > room:
+        text = head + "STATUS ({}): `{}` printed {} characters, over the {} left in the injection budget; run it from {} to read it".format(reason, cmd, len(text), max(room, 0), root)
+        how = "pointer-line"
+    log("INFO", sid, "status", reason, command=cmd, root=root, rc=rc, bytes=len(out.encode()), ms=ms, spliced=spliced, injected=how)
+    return text
+
+
+def status_text(goals, reason, sid, cwd, room, skip=()):
+    """The generated status of each goal that has a STATUS.cmd beside it (see status_one), except the goals in `skip` (their output is
+    spliced into the focus). "" when no goal has a STATUS.cmd."""
+    parts = []
     for g in goals:
-        sc = os.path.join(os.path.dirname(g), STATUS_CMD)
-        if not os.path.isfile(sc):
+        if g in skip:
             continue
-        try:
-            with open(sc) as fh:
-                cmd = next((l.strip() for l in fh if l.strip()), "")
-        except OSError as e:
-            cmd = ""
-            err = "cannot read {}: {}".format(sc, e)
-        root = repo_root(os.path.dirname(g)) or cwd or os.getcwd()
-        t0, rc, out, err = time.time(), None, "", None
-        try:
-            argv = shlex.split(cmd)
-            if not argv:
-                raise ValueError("{} holds no command".format(sc))
-            r = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", timeout=limit, stdin=subprocess.DEVNULL)
-            rc, out = r.returncode, r.stdout
-            if rc != 0:
-                err = "exit {}: {}".format(rc, " ".join(r.stderr.strip().splitlines()[-3:])[-300:])
-        except subprocess.TimeoutExpired:
-            err = "timed out after {:g} s".format(limit)
-        except (OSError, ValueError) as e:
-            err = "could not run: {}".format(e)
-        ms = int((time.time() - t0) * 1000)
-        if err:
-            text = "STATUS ({}): `{}` {}".format(reason, cmd, err)
-            how = "failure-line"
-            log("ERROR", sid, "status", reason, command=cmd, root=root, rc=rc, err=err, bytes=len(out.encode()), ms=ms, route="one line naming the command and why, injected in place of the output")
-        else:
-            text = "STATUS ({}; `{}`):\n{}".format(reason, cmd, out.strip("\n"))
-            how = "output"
-            if len(text) > room:
-                text = "STATUS ({}): `{}` printed {} characters, over the {} left in the injection budget; run it from {} to read it".format(reason, cmd, len(text), max(room, 0), root)
-                how = "pointer-line"
-            log("INFO", sid, "status", reason, command=cmd, root=root, rc=rc, bytes=len(out.encode()), ms=ms, injected=how)
+        text = status_one(g, reason, sid, cwd, room)
+        if text is None:
+            continue
         room -= len(text) + 2
         parts.append(text)
     return "\n\n".join(parts)
+
+
+def splice_status(body, output):
+    """body with `output` inserted at the end of its `## Status` section (before the next `## ` heading, or at the end); body unchanged
+    when it has no such section"""
+    lines = body.split("\n")
+    try:
+        i = lines.index("## Status")
+    except ValueError:
+        return body
+    j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+    while j > i + 1 and not lines[j - 1].strip():
+        j -= 1
+    return "\n".join(lines[:j] + ["", output] + ([""] if j < len(lines) else []) + lines[j:])
+
+
+def has_status_section(body):
+    return "## Status" in body.split("\n")
 
 
 def reprint_text(goals, reason, sid=None, seen=None, tp=None, ctx=None, sk=None, info=None, cwd=None):
@@ -867,9 +897,17 @@ def reprint_text(goals, reason, sid=None, seen=None, tp=None, ctx=None, sk=None,
     status = focus_status(sid, tp, [b for _, b in entries]) if sid and tp else None
     if status:
         parts.append(status)
+    inline = [path for path, body in entries if sid and has_status_section(body) and os.path.isfile(os.path.join(os.path.dirname(path), STATUS_CMD))]
+    base = len("\n\n".join(parts + ["{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END".format(PATH_KEY, path, len(body.encode()), body) for path, body in entries]))
     for path, body in entries:
+        if path in inline:                       # the generated status follows the focus's own `## Status` section
+            out = status_one(path, reason, sid, cwd, MAX_INJECT - base - 2, spliced=True)
+            body = splice_status(body, out)
+            base += len(out) + 4
+            if info is not None:
+                info["status"] = True
         parts.append("{}{}\nFOCUS-BEGIN ({} bytes)\n{}\nFOCUS-END".format(PATH_KEY, path, len(body.encode()), body))
-    st = status_text(goals, reason, sid, cwd, MAX_INJECT - len("\n\n".join(parts)) - 2) if sid else ""     # the CLI (no session) prints no status: the hook injects it once
+    st = status_text(goals, reason, sid, cwd, MAX_INJECT - len("\n\n".join(parts)) - 2, skip=set(inline) | {g for g in goals if focus_beside(g) in inline}) if sid else ""     # the CLI (no session) prints no status: the hook injects it once
     if st:
         parts.append(st)
         if info is not None:
@@ -1028,7 +1066,7 @@ def date_problem(src, stated, stamps):
     return None
 
 
-FOCUS_SECTIONS = ("## Method", "## Foundation", "## Support")   # Method is optional and pinned: exempt from the Foundation/Support date rule
+FOCUS_SECTIONS = ("## Method", "## Status", "## Foundation", "## Support")   # Method and Status are optional and pinned: exempt from the Foundation/Support date rule
 FOCUS_BULLET = None
 
 
@@ -1106,10 +1144,10 @@ def check_focus_full(path):
     sec_heads = [h for h in heads[1:] if h.startswith("## ")]
     for h in sec_heads:
         if h not in FOCUS_SECTIONS:
-            probs.append("section `{}` is not Method, Foundation or Support (the focus has an optional `## Method`, then `## Foundation`, then `## Support`)".format(h))
+            probs.append("section `{}` is not Method, Status, Foundation or Support (the focus has an optional `## Method`, an optional `## Status`, then `## Foundation`, then `## Support`)".format(h))
     known = [h for h in sec_heads if h in FOCUS_SECTIONS]
     if known != [h for h in FOCUS_SECTIONS if h in known]:
-        probs.append("section order: an optional `## Method` comes first, then `## Foundation`, then `## Support`")
+        probs.append("section order: an optional `## Method` comes first, then an optional `## Status`, then `## Foundation`, then `## Support`")
     if not sec_heads:
         probs.append("no `## ` section")
     if not bullets and not bad:
@@ -1377,6 +1415,23 @@ def emit(event, text, sid):
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
+def due_status(c, sid, cwd):
+    """(rule, text) of the status due now, or None: a pending status (the main thread settled) first, else the timer. Spends the
+    pending mark and restarts the timer; the text is "" (never None) when no goal has a STATUS.cmd."""
+    pending = c.pop("status_pending", None)
+    if pending:
+        reason = "settled: the main thread's turn ended at {} with no background agent running".format(time.strftime("%H:%M:%S", time.localtime(pending)))
+        rule = "settled"
+    elif time.time() - (c.get("status_t") or 0) >= STATUS_EVERY:
+        reason = "timer: {} min since the last status".format(STATUS_EVERY // 60)
+        rule = "timer"
+    else:
+        return None
+    st = status_text(c["goals"], reason, sid, cwd, MAX_INJECT)
+    c["status_t"] = time.time()
+    return (rule, st) if st else None
+
+
 def cmd_post_tool_use(d):
     sid, tp = d.get("session_id"), d.get("transcript_path")
     if not sid:
@@ -1401,14 +1456,12 @@ def cmd_post_tool_use(d):
         return out_
 
     def tick():
-        """no reprint is due: the status alone, when STATUS_EVERY seconds have passed since the last status injection (none yet counts as due)"""
+        """no reprint is due: the status alone, when the main thread settled (a pending status) or STATUS_EVERY seconds have passed
+        since the last status injection (none yet counts as due)"""
         nonlocal why
-        if time.time() - (c.get("status_t") or 0) < STATUS_EVERY:
-            return None
-        why = "status timer"
-        st = status_text(c["goals"], "timer: {} min since the last status".format(STATUS_EVERY // 60), sid, d.get("cwd"), MAX_INJECT)
-        c["status_t"] = time.time()
-        return st or None
+        r = due_status(c, sid, d.get("cwd"))
+        why = "status " + r[0] if r else why
+        return r[1] if r else None
     with Lock(sid):
         c = load_cache(sid) or {"pid": None, "tau": None, "goals": [], "c_last": None}
         if binding is not None:
@@ -1513,12 +1566,53 @@ def cmd_session_end(d):
     log("INFO", sid, "session-end", "cache-deleted")
 
 
+AGENT_TASKS = ("subagent", "teammate", "workflow", "cloud session")     # the Stop input's background_tasks[].type values that are agents (shell, monitor and MCP tasks are not)
+
+
 def cmd_stop(d):
-    """A Stop is never sent back for the focus: the reprint is context for the model, not text for the reply."""
-    return
+    """A Stop is never sent back for the focus: the reprint is context for the model, not text for the reply. The main thread has
+    SETTLED when its turn ends (this event, never a subagent's: hook_main drops events with agent_id) and the Stop input's
+    background_tasks holds no agent. The status is then only RECORDED (c["status_pending"]); the next UserPromptSubmit or PostToolUse
+    injects it. Nothing is printed: a Stop that returns additionalContext or decision block makes the model continue on its own."""
+    sid = d.get("session_id")
+    if not sid:
+        return
+    tasks = d.get("background_tasks")
+    if not isinstance(tasks, list):
+        return                                       # no task registry in this Stop (the field is absent when it is unreachable): settled is unknown, the timer still runs
+    running = [t.get("id") for t in tasks if isinstance(t, dict) and t.get("type") in AGENT_TASKS]
+    with Lock(sid):
+        c = load_cache(sid)
+        if not c or not c.get("goals"):
+            return
+        if running:
+            log("INFO", sid, "stop", "not-settled", agents=",".join(str(x) for x in running), route="a background agent is still running: nothing recorded")
+            return
+        if not any(os.path.isfile(os.path.join(os.path.dirname(g), STATUS_CMD)) for g in c["goals"]):
+            return
+        c["status_pending"] = time.time()
+        save_cache(sid, c)
+    log("INFO", sid, "stop", "settled", route="status recorded; the next prompt or tool call injects it")
 
 
-HANDLERS = {"PostToolUse": cmd_post_tool_use, "SessionStart": cmd_session_start, "SessionEnd": cmd_session_end, "Stop": cmd_stop}
+def cmd_user_prompt_submit(d):
+    """The status when one is due (a pending settled status, or the timer), as additionalContext alongside the prompt."""
+    sid = d.get("session_id")
+    if not sid:
+        return
+    with Lock(sid):
+        c = load_cache(sid)
+        if not c or not c.get("goals"):
+            return
+        r = due_status(c, sid, d.get("cwd"))
+        save_cache(sid, c)
+    if r:
+        emit("UserPromptSubmit", r[1], sid)
+        log("INFO", sid, "inject", "injected", reason="status " + r[0], hook="UserPromptSubmit", bytes=len(r[1].encode()),
+            route="the status went into the model's context only, alongside the prompt")
+
+
+HANDLERS = {"UserPromptSubmit": cmd_user_prompt_submit, "PostToolUse": cmd_post_tool_use, "SessionStart": cmd_session_start, "SessionEnd": cmd_session_end, "Stop": cmd_stop}
 
 
 def hook_main():

@@ -385,6 +385,53 @@ def main():
         ln = status_lines(f)
         check(len(ln) == 1 and 'bytes="12001"' in ln[0], "the log records the bytes of the run", ln)
 
+    # ---------------------------------------------------------------- a pinned ## Status section, and the status when the main thread settles
+    def with_status_section(fxs, g):
+        fp = Path(g).parent / "FOCUS.md"
+        fp.write_text(fp.read_text().replace("## Foundation", '## Status\n\n- "{}" (docs/src.md:2, 2026-11-12)\n\n## Foundation'.format(QUOTE2)))
+        return fp
+
+    d_, f, g = status_case("echo GEN-OUT", "ss1")
+    with d_:
+        with_status_section(f, g)
+        out = ctx_of(f.bind("sx", g, tokens=100000))
+        i_sec, i_out, i_found = out.find("## Status"), out.find("STATUS-OUTPUT (generated "), out.find("## Foundation")
+        check(0 < i_sec < i_out < i_found and "GEN-OUT" in out[i_out:i_found] and out.count("GEN-OUT") == 1,
+              "the injection puts STATUS-OUTPUT (generated <time>) right after the ## Status section, before Foundation", out[:600])
+        check(len(out) <= 9800, "the injection with the status output stays within the budget", len(out))
+    d_, f, g = status_case("echo GEN-OUT", "ss2")
+    with d_:
+        out = ctx_of(f.bind("sy", g, tokens=100000))
+        check("STATUS-OUTPUT" not in out and "GEN-OUT" in out, "a focus without a ## Status section keeps today's injection (STATUS after the focus)", out[-300:])
+    d_, f, g = status_case("echo GEN-SETTLED", "ss3")
+    with d_:
+        with_status_section(f, g)
+        f.bind("sz", g, tokens=100000)
+        base = len(status_lines(f))
+        r = f.run(f.ev("Stop", "sz", stop_hook_active=False, background_tasks=[], session_crons=[]))
+        check(r["out"] == "" and "block" not in r["out"], "a settled Stop sends nothing back (it never makes the model continue)", r["out"][:200])
+        check(len(status_lines(f)) == base and (f.cache("sz") or {}).get("status_pending"), "a settled Stop with no running agents records a pending status and runs nothing yet", f.cache("sz"))
+        r = f.run(f.ev("UserPromptSubmit", "sz", prompt="go on"))
+        out = ctx_of(r)
+        check("GEN-SETTLED" in out and "FOCUS-BEGIN" not in out, "the next prompt injects the pending status", r["out"][:300])
+        check(not (f.cache("sz") or {}).get("status_pending") and ctx_of(f.run(f.ev("UserPromptSubmit", "sz", prompt="again"))) == "",
+              "the pending status is spent by that injection and the timer restarts")
+        check(any("settled" in l for l in status_lines(f)), "the settled run is logged with its rule", status_lines(f))
+        f.run(f.ev("Stop", "sz", stop_hook_active=False, background_tasks=[], session_crons=[]))
+        out = ctx_of(f.post("sz"))
+        check("GEN-SETTLED" in out, "a pending status is also injected at the next tool call", out[:200])
+        c = f.cache("sz")
+        c["status_t"] = time.time() - 1801
+        (f.state / "aur" / "focus" / "sz").write_text(json.dumps(c))
+        check("GEN-SETTLED" in ctx_of(f.run(f.ev("UserPromptSubmit", "sz", prompt="after a while"))), "the timer also fires at the next prompt, 30 minutes after the last status")
+    d_, f, g = status_case("echo GEN-BUSY", "ss4")
+    with d_:
+        f.bind("sw", g, tokens=100000)
+        f.run(f.ev("Stop", "sw", stop_hook_active=False, background_tasks=[{"id": "b1", "type": "subagent", "status": "running", "description": "worker"}], session_crons=[]))
+        check(not (f.cache("sw") or {}).get("status_pending"), "a settled-looking Stop with a running agent records nothing", f.cache("sw"))
+        f.run(f.ev("Stop", "sw", stop_hook_active=False, agent_id="a1", background_tasks=[], session_crons=[]))
+        check(not (f.cache("sw") or {}).get("status_pending"), "a subagent's Stop records nothing", f.cache("sw"))
+
     # ---------------------------------------------------------------- cadence
     with fx() as d:
         f = Fx(d)
@@ -1272,6 +1319,18 @@ def main():
         g, fp = nfocus(f, "m3", secs=[("Method", [nbul(NA, 1, "2026-03-04"), nbul(NB, 3, "2026-03-07")]), ("Foundation", [nbul(NB, 3, "2026-03-07")])])
         r = nchk(f, fp)
         check(r["rc"] == 1 and "newest first" in r["err"] and "Method" in r["err"], "A: Method bullets not newest first are refused", r)
+        g, fp = nfocus(f, "s1", secs=[("Method", [nbul(NA, 1, "2026-03-04")]), ("Status", [nbul(NA, 1, "2026-03-04")]), ("Foundation", [nbul(NB, 3, "2026-03-07")]),
+                                      ("Support", [nbul(NA, 1, "2026-03-04")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 0, "A: a FOCUS.md with Method, Status, Foundation and Support passes check", r)
+        g, fp = nfocus(f, "s2", secs=[("Status", [nbul(NA, 1, "2026-03-04")]), ("Foundation", [nbul(NB, 3, "2026-03-07")])])
+        check(nchk(f, fp)["rc"] == 0, "A: a Status older than Foundation passes (pinned: exempt from the newest-first rule against Foundation and Support)")
+        g, fp = nfocus(f, "s3", secs=[("Foundation", [nbul(NB, 3, "2026-03-07")]), ("Status", [nbul(NA, 1, "2026-03-04")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "Status" in r["err"] and "order" in r["err"], "A: a Status placed after Foundation is refused", r)
+        g, fp = nfocus(f, "s4", secs=[("Status", [nbul(NA, 1, "2026-03-04"), nbul(NB, 3, "2026-03-07")]), ("Foundation", [nbul(NB, 3, "2026-03-07")])])
+        r = nchk(f, fp)
+        check(r["rc"] == 1 and "newest first" in r["err"] and "Status" in r["err"], "A: Status bullets not newest first are refused", r)
     # 4. keeping the focus current: a status line, never a block
     with fx() as d:
         f = Fx(d)
