@@ -18,6 +18,10 @@ assertion that the index contains only that set.
     git-scope.py begin  [repo]          snapshot pre-existing dirt
     git-scope.py status [repo]          mine / theirs / ambiguous
     git-scope.py commit [repo] -F msg   stage mine, verify, commit
+    git-scope.py commit-staged [repo] --paths P... -F msg
+                                        commit the index as staged, only when it
+                                        holds exactly P (no staging; another
+                                        session's unstaged lines stay unstaged)
     git-scope.py end    [repo]          discard the marker
 
 Ambiguous paths — dirty before AND touched since — are never guessed at. They
@@ -169,12 +173,48 @@ def cmd_commit(repo, msg_file, no_verify):
     return 0
 
 
+def cmd_commit_staged(repo, paths, msg_file, no_verify):
+    """Commit the index exactly as staged, when it holds exactly PATHS.
+
+    For a path that another session also edits in the worktree: `git commit --
+    <paths>` would commit the worktree (their lines with yours), and `commit`
+    above stages the worktree too. Here nothing is staged; the index must name
+    exactly the listed paths, else the commit is refused naming each extra and
+    missing path, and the commit goes through the index with the hooks. The
+    other session's unstaged lines stay in the worktree, unstaged.
+    """
+    want = {p.strip() for p in paths if p.strip()}
+    if not want:
+        print("git-scope: commit-staged needs --paths with at least one path", file=sys.stderr)
+        return 2
+    staged = {line.strip() for line in git(repo, "diff", "--cached", "--name-only").splitlines() if line.strip()}
+    extra, missing = sorted(staged - want), sorted(want - staged)
+    if extra or missing:
+        print(f"git-scope: REFUSING commit-staged at {repo} — the index is not the list "
+              f"({len(staged)} staged, {len(want)} listed); nothing committed:", file=sys.stderr)
+        for p in extra:
+            print(f"    staged, not in the list: {p}", file=sys.stderr)
+        for p in missing:
+            print(f"    listed, not staged: {p}", file=sys.stderr)
+        return 1
+    args = ["commit", "-F", msg_file]
+    if no_verify:
+        args.append("--no-verify")
+    r = subprocess.run(["git", "-C", str(repo), *args])
+    if r.returncode:
+        print(f"git-scope: commit-staged: git commit exited {r.returncode} at {repo}; the index is as it was", file=sys.stderr)
+        return r.returncode
+    print(f"git-scope: committed the index as staged, {len(want)} path(s)")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["begin", "status", "commit", "end"])
+    ap.add_argument("cmd", choices=["begin", "status", "commit", "commit-staged", "end"])
     ap.add_argument("repo", nargs="?", default=".")
     ap.add_argument("-F", "--file", help="commit message file ('-' for stdin)")
     ap.add_argument("--no-verify", action="store_true")
+    ap.add_argument("--paths", nargs="+", help="commit-staged: the exact paths the index must hold")
     ap.add_argument("--fresh", action="store_true",
                     help="empty baseline: treat everything dirty as mine "
                          "(use when the tree was clean before you started)")
@@ -193,15 +233,20 @@ def main():
         marker(repo).unlink(missing_ok=True)
         print("git-scope: marker discarded")
         return 0
-    if a.cmd == "commit":
+    if a.paths is not None and a.cmd != "commit-staged":
+        print("git-scope: --paths belongs to commit-staged only", file=sys.stderr)
+        return 2
+    if a.cmd in ("commit", "commit-staged"):
         if not a.file:
-            print("git-scope: commit needs -F <file|->", file=sys.stderr)
+            print(f"git-scope: {a.cmd} needs -F <file|->", file=sys.stderr)
             return 2
         path = a.file
         if path == "-":
             tmp = git_dir(repo) / "aur-scope-msg.txt"
             tmp.write_text(sys.stdin.read())
             path = str(tmp)
+        if a.cmd == "commit-staged":
+            return cmd_commit_staged(repo, a.paths or [], path, a.no_verify)
         return cmd_commit(repo, path, a.no_verify)
 
 

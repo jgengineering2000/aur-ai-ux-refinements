@@ -80,6 +80,45 @@ class Scope(unittest.TestCase):
         self.assertTrue((gd / "aur-scope.json").is_file())
         self.assertFalse((self.main / ".git" / "aur-scope.json").exists(), "the main checkout's scope is its own")
 
+    def two_sessions(self):
+        """a linked worktree where a.txt holds session A's staged hunk (line 1) and session B's unstaged one (line 3)"""
+        wt = self.worktree()
+        (wt / "a.txt").write_text("one\ntwo\nthree\n")
+        git(wt, "add", "--", "a.txt")
+        git(wt, "commit", "-q", "-m", "three lines")
+        (wt / "a.txt").write_text("one A\ntwo\nthree\n")
+        git(wt, "add", "--", "a.txt")
+        (wt / "a.txt").write_text("one A\ntwo\nthree B\n")
+        return wt
+
+    def test_commit_staged_commits_the_index_alone_and_leaves_the_other_sessions_lines_unstaged(self):
+        wt = self.two_sessions()
+        r = scope(wt, "commit-staged", str(wt), "--paths", "a.txt", "-F", "-", stdin="A's hunk\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git(wt, "show", "HEAD:a.txt"), "one A\ntwo\nthree\n")
+        self.assertEqual(git(wt, "log", "-1", "--format=%s"), "A's hunk\n")
+        self.assertEqual(git(wt, "diff", "--cached", "--name-only"), "")
+        self.assertIn("+three B", git(wt, "diff", "--", "a.txt"))
+        self.assertEqual((wt / "a.txt").read_text(), "one A\ntwo\nthree B\n")
+
+    def test_commit_staged_refuses_an_index_that_holds_a_path_outside_the_list(self):
+        wt = self.two_sessions()
+        (wt / "theirs.txt").write_text("staged by another session\n")
+        git(wt, "add", "--", "theirs.txt")
+        head = git(wt, "rev-parse", "HEAD")
+        r = scope(wt, "commit-staged", str(wt), "--paths", "a.txt", "-F", "-", stdin="m\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("staged, not in the list: theirs.txt", r.stderr)
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), head)
+
+    def test_commit_staged_refuses_a_listed_path_the_index_does_not_hold(self):
+        wt = self.two_sessions()
+        head = git(wt, "rev-parse", "HEAD")
+        r = scope(wt, "commit-staged", str(wt), "--paths", "a.txt", "theirs.txt", "-F", "-", stdin="m\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("listed, not staged: theirs.txt", r.stderr)
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), head)
+
     def test_a_directory_outside_any_repository_is_refused(self):
         bare = self.tmp / "plain"
         bare.mkdir()
