@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 #
 # The alias guard's whole value is that it speaks UNPROMPTED and never blocks.
 # So the cases are: a dead id in a command produces additionalContext naming

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 #
 # router-backup-push.sh: a commit on a detached HEAD is skipped with one log
 # line and no popup; two pushes of one repo never race; the first push after a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 //! Live machine readings, shared by every admission gate.
 //!
 //! One module so "how busy is this box" has a single answer, whatever is

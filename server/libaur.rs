@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 // libaur.rs — Pure Rust native accelerators for AUR doc/console server
 //
 // Unifies and replaces the C implementations of fduser and perfstat:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 //! aur-gate — Unified multi-call admission gate for system workloads and compiler processes.
 //!
 //! Replaces separate copies of rustc-gate, cc-gate, cxx-gate, and project-local gates with a single

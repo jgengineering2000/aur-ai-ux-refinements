@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 #
 # The patent-IP guard decides whether a command would publish a protected
 # repository. It is a security control, so the interesting half of this test is

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+# SPDX-License-Identifier: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 """Tests for commit-alias.py: an id a map lists as old is dead unless a branch
 or tag reaches it, and an id a map withdrew is a state of its own.
 

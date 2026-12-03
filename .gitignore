@@ -29,3 +29,6 @@ gate/aur-gate
 gate/target/
 # A lab is a linked worktree of its own branch, inside the checkout that fronts the shared root.
 /labs/
+
+# Thread ledger written by tools/threads.py: per-user working state, not source
+threads/
