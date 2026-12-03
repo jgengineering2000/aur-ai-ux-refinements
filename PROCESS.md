@@ -90,8 +90,9 @@ component); shut the running instance down cleanly; hand-launch the installed
 binary on the SAME canonical resource under the chosen tool, driven by standard
 clients (P9); a trap that ALWAYS restores; mine output with the crystallized
 script. The harness is the method — ad-hoc hand sequences are how guardrails get
-skipped. Full stage detail: the **audit-methodology skill**. (MTI instances:
-`tests/dev_instrument.sh`, `tests/syscall_audit.py`.)
+skipped. Full stage detail: the **audit-methodology skill**. (For example, a
+project's own `tests/` directory holds a harness of this shape plus its trace
+miner.)
 
 ## 6. Capture principles at the right altitude
 

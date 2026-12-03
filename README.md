@@ -17,13 +17,88 @@ Core layers — use independently or together:
   (`gate/aur-gate`), and commit/safety/telemetry hooks and tools (`hooks/`,
   `tools/`)
 
+## What is in AUR
+
+**IDE patches** — small, re-runnable edits to the Claude Code chat panel
+(layout, the processing word, the Simple Browser tab title). Detail:
+[PATCHES.md](PATCHES.md), and section A below.
+
+**Review-document server** — `server/server.py` serves styled HTML documents
+with per-finding annotation saved as plain JSON. `server/libaur.rs` builds
+`libaur.so`, a Rust native accelerator the server loads through the C ABI for
+descriptor and process-statistics lookups. Workflow: [WORKFLOW.md](WORKFLOW.md),
+and section B below.
+
+**Console Manager** — the Console tab of the doc server. It shows what this
+machine is running, the commands and transcripts of AI sessions in one
+start-ordered history, and what the work costs the machine and the disk.
+Spec: [CONSOLE_SPEC.md](CONSOLE_SPEC.md).
+
+**Thread ledger** — `tools/threads.py` records each unit of AI-assisted work:
+goal, brief, lab, session, commits, outcome and the trigger to resume it. Its
+data lives in the git-ignored `threads/ledger.jsonl`. Usage: the header of
+[tools/threads.py](tools/threads.py).
+
+**Shared root** — `aurshare.py` deploys versioned assets to `~/.local/aur/`:
+the principles ([ai_common.md](ai_common.md)), the process
+([PROCESS.md](PROCESS.md)) and the skills (`skills/`). Design:
+[shared-root-design.md](shared-root-design.md).
+
+**Hooks** — `hooks/` holds the commit, push and telemetry guards and the
+session hooks that keep a long AI session on its goal.
+
+**aur-gate** — a zero-dependency Rust admission gate (`gate/`). One multi-call
+binary provides the `rustc-gate`, `cc-gate` and `cxx-gate` compiler wrappers, a
+supervised job gate with `headroom` and `quiescent` modes, and a `sysinfo`
+metrics stream.
+
+### Console Manager
+
+The Console tab answers one question: what is this machine doing, and what is
+the work I started doing to it? Its surfaces are a daemon list, a per-session
+console and transcript, a system row and a disk-spool row. The full contract is
+in [CONSOLE_SPEC.md](CONSOLE_SPEC.md).
+
+### Thread ledger
+
+The ledger is an append-only JSON-lines file, one line per event. A thread with
+no close is open, and `status` also flags artifacts no thread accounts for.
+
+```bash
+python3 tools/threads.py status
+python3 tools/threads.py --help
+```
+
+---
+
+## Quickstart
+
+About five minutes, from a source checkout with Python 3, `rustc` and `make`.
+
+1. Install:
+   ```bash
+   python3 install.py
+   ```
+   Choose the document infrastructure and the Alt+D keybinding when asked.
+2. Open the folder of the project you installed into in VS Code or Antigravity.
+   The `Ensure doc server` task starts the server.
+3. Press **Alt+D**. The manifest opens in the Simple Browser.
+4. Open the **Console** tab.
+
+<!-- screenshot: the manifest with the Console tab selected -->
+
+The installer writes into your own project and IDE: `aur/server.config.json` and
+`.vscode/tasks.json` in the project, and an Alt+D entry in the IDE's user
+`keybindings.json`. Existing files of those names are left alone or updated in
+place, and are not overwritten.
+
 ---
 
 ## Installation
 
 ### Linux — clickable installer
 
-1. Download `aur-installer` from the
+1. Download `aur-installer` from the Releases page: see the
    [latest release](https://github.com/jgengineering2000/aur-ai-ux-refinements/releases/latest)
 2. Mark it executable:
    ```bash
@@ -35,7 +110,8 @@ A GUI window opens with checkboxes for each feature. No Python installation requ
 
 ### Windows / macOS — source install
 
-1. Download `aur-refined-vX.Y.Z-source.zip` from the
+1. Download `aur-refined-v<VERSION>-source.zip` (`<VERSION>` is the contents of
+   the `VERSION` file) from the Releases page: see the
    [latest release](https://github.com/jgengineering2000/aur-ai-ux-refinements/releases/latest)
 2. Extract the zip and open a terminal in the folder
 3. Run the CLI installer:
@@ -48,6 +124,8 @@ A GUI window opens with checkboxes for each feature. No Python installation requ
    ```
 
 ### From source (any platform)
+
+Build from source: see [RELEASE.md](RELEASE.md).
 
 ```bash
 git clone https://github.com/jgengineering2000/aur-ai-ux-refinements.git
